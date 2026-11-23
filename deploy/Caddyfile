@@ -1,0 +1,19 @@
+{
+	admin off
+	skip_install_trust
+}
+
+{$AA_DOMAIN} {
+	{$AA_CADDY_TLS_DIRECTIVE:}
+	# Preserve the per-route limits enforced by Go and cap the edge as well.
+	@oversize expression `{http.request.header.Content-Length}.matches('^[0-9]+$') && int({http.request.header.Content-Length}) > 138412032`
+	respond @oversize 413
+	request_body {
+		max_size 138412032
+	}
+	reverse_proxy {$AA_UPSTREAM:server:8080} {
+		stream_close_delay 5m
+		header_up X-Forwarded-Host {http.request.host}
+		header_up X-Forwarded-Proto {http.request.scheme}
+	}
+}

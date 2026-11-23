@@ -1,0 +1,851 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/YoungsGao/agents-anywhere-go/internal/devicechannel"
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+const approvalCapability = "session.interaction.approval"
+const liveRPCDeadline = 5 * time.Second
+
+var (
+	errRuntimeReply    = errors.New("invalid runtime response")
+	errRuntimeReplaced = errors.New("connector connection changed")
+)
+
+type liveParts struct {
+	peer                *devicechannel.Peer
+	connectorID         string
+	runtimeID           string
+	touched             time.Time
+	state               map[string]any
+	capabilities        map[string]any
+	notices             map[string]map[string]any
+	catalogs            map[string]any
+	stateRevision       int64
+	sourceStateRevision int64
+}
+
+type liveCache struct {
+	mu       sync.Mutex
+	sessions map[string]liveParts
+}
+
+func newLiveCache() *liveCache { return &liveCache{sessions: make(map[string]liveParts)} }
+
+func (s *Server) currentLive(row session) liveParts {
+	peer := s.hub.OnlinePeer(row.ConnectorID)
+	if peer == nil {
+		return liveParts{}
+	}
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
+	current := s.live.sessions[row.ID]
+	if current.peer != peer || time.Since(current.touched) > 10*time.Minute {
+		return liveParts{}
+	}
+	return current
+}
+
+func (s *Server) updateLive(row session, peer *devicechannel.Peer, change func(*liveParts) bool) bool {
+	if peer == nil || !s.hub.Current(row.ConnectorID, peer) {
+		return false
+	}
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
+	prior := s.live.sessions[row.ID]
+	if prior.peer != peer {
+		prior = liveParts{peer: peer, connectorID: row.ConnectorID, runtimeID: row.RuntimeID}
+	}
+	if !change(&prior) {
+		return false
+	}
+	prior.touched = time.Now()
+	if len(s.live.sessions) >= 1024 {
+		var oldestID string
+		var oldestTime time.Time
+		for id, entry := range s.live.sessions {
+			if oldestID == "" || entry.touched.Before(oldestTime) {
+				oldestID, oldestTime = id, entry.touched
+			}
+		}
+		delete(s.live.sessions, oldestID)
+	}
+	s.live.sessions[row.ID] = prior
+	return true
+}
+
+func (s *Server) clearLive(peer *devicechannel.Peer) {
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
+	for id, entry := range s.live.sessions {
+		if entry.peer == peer {
+			delete(s.live.sessions, id)
+		}
+	}
+}
+
+func (s *Server) clearRuntimeLive(connector, runtime string) {
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
+	for id, entry := range s.live.sessions {
+		if entry.connectorID == connector && entry.runtimeID == runtime {
+			delete(s.live.sessions, id)
+		}
+	}
+}
+
+func (p liveParts) noticeList() []map[string]any {
+	keys := make([]string, 0, len(p.notices))
+	for id := range p.notices {
+		keys = append(keys, id)
+	}
+	sort.Strings(keys)
+	output := make([]map[string]any, 0, len(keys))
+	for _, id := range keys {
+		output = append(output, p.notices[id])
+	}
+	return output
+}
+
+func (p liveParts) catalogViews() map[string]any {
+	if p.catalogs == nil {
+		return map[string]any{}
+	}
+	return p.catalogs
+}
+
+func rpcFailure(c *gin.Context, err error, method string) {
+	var remote *devicechannel.RPCError
+	switch {
+	case errors.Is(err, devicechannel.ErrOffline), errors.Is(err, errRuntimeReplaced):
+		fail(c, 409, "connector is offline or reconnecting")
+	case errors.Is(err, context.DeadlineExceeded):
+		fail(c, 504, gin.H{"code": "runtime_" + method + "_timeout", "message": "connector request timed out"})
+	case errors.Is(err, devicechannel.ErrBusy):
+		fail(c, 503, "connector is busy")
+	case errors.As(err, &remote):
+		fail(c, 502, gin.H{"code": remote.Code, "message": remote.Message})
+	default:
+		fail(c, 502, gin.H{"code": "invalid_runtime_response", "message": "connector did not return a valid " + method + " response"})
+	}
+}
+
+func sessionParams(row session) map[string]any {
+	params := map[string]any{"sessionId": row.ID, "runtime": row.RuntimeType, "runtimeId": row.RuntimeID}
+	if row.ExternalSessionID != nil {
+		params["externalSessionId"] = *row.ExternalSessionID
+	}
+	return params
+}
+
+func callPeer(ctx context.Context, peer *devicechannel.Peer, method string, params map[string]any) (map[string]any, error) {
+	if peer == nil {
+		return nil, devicechannel.ErrOffline
+	}
+	ctx, cancel := context.WithTimeout(ctx, liveRPCDeadline)
+	defer cancel()
+	raw, err := peer.Call(ctx, method, params)
+	if err != nil {
+		return nil, err
+	}
+	result, err := decodeObject(raw)
+	if err != nil {
+		return nil, errRuntimeReply
+	}
+	return result, nil
+}
+
+func bindingOK(row session, value map[string]any) bool {
+	for key, want := range map[string]string{"runtime": row.RuntimeType, "runtimeType": row.RuntimeType, "runtimeId": row.RuntimeID} {
+		if got := jsonText(value[key]); got != "" && got != want {
+			return false
+		}
+	}
+	if got := jsonText(value["sessionId"]); got != "" && got != row.ID && got != ptrText(row.ExternalSessionID) {
+		return false
+	}
+	if got := jsonText(value["externalSessionId"]); got != "" && row.ExternalSessionID != nil && got != *row.ExternalSessionID {
+		return false
+	}
+	return true
+}
+
+func (s *Server) sessionRPC(ctx context.Context, row session, peer *devicechannel.Peer, method string, params map[string]any) (map[string]any, error) {
+	result, err := callPeer(ctx, peer, method, params)
+	if err != nil {
+		return nil, err
+	}
+	if !s.hub.Current(row.ConnectorID, peer) {
+		return nil, errRuntimeReplaced
+	}
+	if !bindingOK(row, result) {
+		return nil, errRuntimeReply
+	}
+	return result, nil
+}
+
+func valueNumber(value any) int64 {
+	switch v := value.(type) {
+	case json.Number:
+		n, _ := v.Int64()
+		return n
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	default:
+		return 0
+	}
+}
+
+func nonNilObject(v any) map[string]any {
+	if result := objectValue(v); result != nil {
+		return result
+	}
+	return map[string]any{}
+}
+
+func (s *Server) storeState(row session, peer *devicechannel.Peer, raw map[string]any) bool {
+	if raw == nil || !bindingOK(row, raw) {
+		return false
+	}
+	state := map[string]any{
+		"sessionId": row.ID, "runtime": row.RuntimeType, "runtimeType": row.RuntimeType, "runtimeId": row.RuntimeID,
+		"externalSessionId": row.ExternalSessionID, "status": raw["status"], "statusReason": raw["statusReason"],
+		"error": objectValue(raw["error"]), "selections": nonNilObject(raw["selections"]), "metadata": nonNilObject(raw["metadata"]),
+	}
+	switch state["status"] {
+	case "idle", "waiting", "pending", "running", "stopping", "waiting_approval", "error":
+	case nil:
+		state["status"] = "idle"
+	default:
+		return false
+	}
+	payloadChanged := false
+	changed := s.updateLive(row, peer, func(p *liveParts) bool {
+		sourceRevision := max(valueNumber(raw["revision"]), valueNumber(raw["updatedSeq"]))
+		if sourceRevision > 0 && sourceRevision < p.sourceStateRevision {
+			return false
+		}
+		advanced := sourceRevision > p.sourceStateRevision
+		if advanced {
+			p.sourceStateRevision = sourceRevision
+		}
+		if p.state != nil {
+			prior := maps.Clone(p.state)
+			delete(prior, "updatedSeq")
+			delete(prior, "createdAt")
+			delete(prior, "updatedAt")
+			a, _ := json.Marshal(prior)
+			b, _ := json.Marshal(state)
+			if string(a) == string(b) {
+				return advanced
+			}
+		}
+		p.stateRevision = max(row.Sequence, p.stateRevision+1)
+		state["createdAt"], state["updatedAt"], state["updatedSeq"] = iso(row.CreatedAt), nowISO(), p.stateRevision
+		p.state = state
+		payloadChanged = true
+		return true
+	})
+	if changed && payloadChanged {
+		s.streams.liveChanged(row, "runtime.state.updated", gin.H{"state": state})
+		if state["status"] == "idle" {
+			s.wakeQueue(row.ID)
+		}
+	}
+	return true
+}
+
+func (s *Server) fetchState(ctx context.Context, row session, peer *devicechannel.Peer) error {
+	previous := s.currentLive(row).stateRevision
+	result, err := s.sessionRPC(ctx, row, peer, "session.state", sessionParams(row))
+	if err != nil {
+		return err
+	}
+	if s.currentLive(row).stateRevision > previous {
+		return nil
+	}
+	if result["state"] != nil && !s.storeState(row, peer, objectValue(result["state"])) {
+		return errRuntimeReply
+	}
+	return nil
+}
+
+func emptyCapabilities(capabilities map[string]any) map[string]any {
+	if capabilities == nil {
+		return map[string]any{"revision": 0, "capabilities": []any{}}
+	}
+	return capabilities
+}
+
+func normalizeCapabilitySet(raw any) map[string]any {
+	set := objectValue(raw)
+	rev, ok := set["revision"].(json.Number)
+	if !ok {
+		return nil
+	}
+	version, err := rev.Int64()
+	if err != nil || version < 0 || version > maxSequence {
+		return nil
+	}
+	list, ok := set["capabilities"].([]any)
+	if !ok {
+		if _, present := set["capabilities"]; present {
+			return nil
+		}
+		set["capabilities"] = []any{}
+		return set
+	}
+	for _, value := range list {
+		entry := objectValue(value)
+		if jsonText(entry["capabilityId"]) == "" {
+			return nil
+		}
+		// Connectors may omit defaults. Native clients decode these fields as required.
+		if entry["version"] == nil {
+			entry["version"] = "1"
+		}
+		if entry["scope"] == nil {
+			entry["scope"] = "runtime"
+		}
+		if entry["parameters"] == nil {
+			entry["parameters"] = map[string]any{}
+		}
+		for _, key := range []string{"supported", "available", "allowed"} {
+			item, present := entry[key]
+			if !present {
+				entry[key] = true
+			} else if _, ok := item.(bool); !ok {
+				return nil
+			}
+		}
+	}
+	return set
+}
+
+func flag(entry map[string]any, key string) bool {
+	value, ok := entry[key].(bool)
+	return entry != nil && (!ok || value)
+}
+
+var requiredCapabilities = []string{"session.send_message", "session.interrupt", "session.steer", approvalCapability,
+	"session.commands", "session.goal", "session.planning", "session.plan_document", "session.plan_review", "catalog.model", "catalog.permission", "catalog.effort"}
+
+func sessionCapabilityServed(id string) bool {
+	switch id {
+	case approvalCapability, "session.commands", "catalog.model", "catalog.permission", "catalog.effort",
+		"session.send_message", "session.interrupt", "session.steer",
+		"session.goal", "session.planning", "session.plan_document", "session.plan_review", "session.close", "session.recover",
+		"session.configuration.read", "session.configuration.update", "session.execution_position.read", "session.execution_position.select":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) effectiveCapabilities(row session, raw map[string]any) map[string]any {
+	online := s.hub.Online(row.ConnectorID)
+	list, _ := raw["capabilities"].([]any)
+	best := map[string]map[string]any{}
+	scores := map[string]int{}
+	for _, value := range list {
+		e := objectValue(value)
+		id := jsonText(e["capabilityId"])
+		scope, sessionID, runtime, instance := jsonText(e["scope"]), jsonText(e["sessionId"]), jsonText(e["runtime"]), jsonText(e["runtimeId"])
+		if id == "" || (runtime != "" && runtime != row.RuntimeType) || (instance != "" && instance != row.RuntimeID) ||
+			(sessionID != "" && sessionID != row.ID) || scope == "session" && sessionID == "" {
+			continue
+		}
+		score := 1
+		if scope == "session" {
+			score += 2
+		}
+		if instance != "" {
+			score++
+		}
+		if score > scores[id] {
+			best[id], scores[id] = e, score
+		}
+	}
+	// The action endpoints for subsequent milestones have their own policy.
+	ids := append([]string(nil), requiredCapabilities...)
+	for _, id := range []string{"session.close", "session.recover", "session.configuration.read", "session.configuration.update",
+		"session.execution_position.read", "session.execution_position.select"} {
+		if best[id] != nil {
+			ids = append(ids, id)
+		}
+	}
+	projected := make([]map[string]any, 0, len(ids))
+	for _, id := range ids {
+		src := best[id]
+		supported := flag(src, "supported")
+		served := sessionCapabilityServed(id)
+		available := supported && served && online && row.ArchivedAt == nil && row.SourceAvailability == "available" && flag(src, "available")
+		readOnly := id == "session.configuration.read" || id == "session.execution_position.read"
+		allowed := (src == nil || flag(src, "allowed")) && (row.Takeover || readOnly)
+		var reason any
+		switch {
+		case !supported:
+			reason = "runtime_capability_unsupported"
+		case !online:
+			reason = "connector_offline"
+		case !served:
+			reason = "server_capability_unavailable"
+		case row.ArchivedAt != nil:
+			reason = "session_archived"
+		case row.SourceAvailability != "available":
+			reason = "session_source_unavailable"
+		case !allowed && !row.Takeover && !readOnly:
+			reason = "session_not_taken_over"
+		case !available || !allowed:
+			reason = src["unavailableReason"]
+			if reason == nil {
+				reason = "runtime_capability_unavailable"
+			}
+		}
+		version := jsonText(src["version"])
+		if version == "" {
+			version = "1"
+		}
+		projected = append(projected, map[string]any{
+			"capabilityId": id, "version": version, "scope": "session", "runtime": row.RuntimeType, "runtimeId": row.RuntimeID,
+			"sessionId": row.ID, "supported": supported, "available": available, "allowed": allowed, "unavailableReason": reason,
+			"parameters": nonNilObject(src["parameters"]), "metadata": nonNilObject(src["metadata"]),
+		})
+	}
+	queueSupported := flag(best["session.send_message"], "supported")
+	queueAvailable := queueSupported && online && row.ArchivedAt == nil && row.SourceAvailability == "available"
+	var queueReason any
+	switch {
+	case !queueSupported:
+		queueReason = "runtime_capability_unsupported"
+	case !online:
+		queueReason = "connector_offline"
+	case row.ArchivedAt != nil:
+		queueReason = "session_archived"
+	case row.SourceAvailability != "available":
+		queueReason = "session_source_unavailable"
+	case !row.Takeover:
+		queueReason = "session_not_taken_over"
+	}
+	projected = append(projected, map[string]any{"capabilityId": "session.queue", "version": "1", "scope": "session", "runtime": row.RuntimeType,
+		"runtimeId": row.RuntimeID, "sessionId": row.ID, "supported": queueSupported, "available": queueAvailable,
+		"allowed": row.Takeover, "unavailableReason": queueReason, "metadata": gin.H{"maxItems": maxQueue}, "parameters": gin.H{}})
+	return map[string]any{"revision": max(row.MetaSeq, valueNumber(raw["revision"])), "capabilities": projected}
+}
+
+func (s *Server) storeCapabilities(row session, peer *devicechannel.Peer, set map[string]any) {
+	changed := s.updateLive(row, peer, func(p *liveParts) bool {
+		if valueNumber(set["revision"]) < valueNumber(p.capabilities["revision"]) {
+			return false
+		}
+		left, _ := json.Marshal(p.capabilities)
+		right, _ := json.Marshal(set)
+		if string(left) == string(right) {
+			return false
+		}
+		p.capabilities = set
+		return true
+	})
+	if changed {
+		s.streams.liveChanged(row, "runtime.capability.updated", gin.H{"capabilitySet": s.effectiveCapabilities(row, set)})
+	}
+}
+
+func (s *Server) fetchCapabilities(ctx context.Context, row session, peer *devicechannel.Peer) (map[string]any, error) {
+	result, err := s.sessionRPC(ctx, row, peer, "session.capabilities", sessionParams(row))
+	if err != nil {
+		return nil, err
+	}
+	set := normalizeCapabilitySet(result["capabilitySet"])
+	if set == nil {
+		return nil, errRuntimeReply
+	}
+	s.storeCapabilities(row, peer, set)
+	if current := s.currentLive(row).capabilities; valueNumber(current["revision"]) > valueNumber(set["revision"]) {
+		return current, nil
+	}
+	return set, nil
+}
+
+func validNotice(row session, raw any) map[string]any {
+	n := objectValue(raw)
+	id := jsonText(n["noticeId"])
+	source := objectValue(n["source"])
+	if id == "" || len(id) > 190 || !bindingOK(row, n) ||
+		jsonText(source["runtime"]) != "platform" && !bindingOK(row, source) {
+		return nil
+	}
+	n = maps.Clone(n)
+	n["sessionId"] = row.ID
+	if _, exists := n["revision"]; !exists {
+		n["revision"] = int64(1)
+	}
+	if n["status"] == nil {
+		n["status"] = "open"
+	}
+	return n
+}
+
+func (s *Server) fetchNotices(ctx context.Context, row session, peer *devicechannel.Peer) ([]map[string]any, error) {
+	result, err := s.sessionRPC(ctx, row, peer, "session.notices", sessionParams(row))
+	if err != nil {
+		return nil, err
+	}
+	raw, ok := result["notices"].([]any)
+	if !ok || len(raw) > 256 {
+		return nil, errRuntimeReply
+	}
+	list := make([]map[string]any, 0, len(raw))
+	index := make(map[string]map[string]any, len(raw))
+	for _, value := range raw {
+		n := validNotice(row, value)
+		if n == nil {
+			return nil, errRuntimeReply
+		}
+		list = append(list, n)
+		index[jsonText(n["noticeId"])] = n
+	}
+	s.updateLive(row, peer, func(p *liveParts) bool { p.notices = index; return true })
+	return list, nil
+}
+
+func (s *Server) snapshotLive(parent context.Context, row session) liveParts {
+	peer := s.hub.OnlinePeer(row.ConnectorID)
+	if peer == nil {
+		return liveParts{}
+	}
+	ctx, cancel := context.WithTimeout(parent, 1200*time.Millisecond)
+	defer cancel()
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = s.fetchState(ctx, row, peer) })
+	wg.Go(func() { _, _ = s.fetchCapabilities(ctx, row, peer) })
+	wg.Go(func() { _, _ = s.fetchNotices(ctx, row, peer) })
+	wg.Wait()
+	return s.currentLive(row)
+}
+
+func (s *Server) sessionState(c *gin.Context) {
+	row, ok := s.loadSession(c)
+	if !ok {
+		return
+	}
+	peer := s.hub.OnlinePeer(row.ConnectorID)
+	if peer != nil {
+		if err := s.fetchState(c.Request.Context(), row, peer); errors.Is(err, errRuntimeReply) {
+			rpcFailure(c, err, "state")
+			return
+		}
+	}
+	state := s.currentLive(row).state
+	if state == nil {
+		state = map[string]any{"sessionId": row.ID, "runtime": row.RuntimeType, "runtimeType": row.RuntimeType, "runtimeId": row.RuntimeID,
+			"externalSessionId": row.ExternalSessionID, "status": "idle", "statusReason": "runtime_state_unavailable", "updatedSeq": row.Sequence,
+			"selections": map[string]any{}, "error": nil, "metadata": map[string]any{}, "createdAt": iso(row.CreatedAt), "updatedAt": iso(row.UpdatedAt)}
+	}
+	c.JSON(200, gin.H{"state": state, "serverTime": nowISO()})
+}
+
+func (s *Server) sessionCapabilities(c *gin.Context) {
+	row, ok := s.loadSession(c)
+	if !ok {
+		return
+	}
+	set, err := s.fetchCapabilities(c.Request.Context(), row, s.hub.OnlinePeer(row.ConnectorID))
+	if err != nil {
+		rpcFailure(c, err, "capabilities")
+		return
+	}
+	c.JSON(200, gin.H{"connectorId": row.ConnectorID, "capabilitySet": s.effectiveCapabilities(row, set), "serverTime": nowISO()})
+}
+
+func (s *Server) sessionNotices(c *gin.Context) {
+	row, ok := s.loadSession(c)
+	if !ok {
+		return
+	}
+	list, err := s.fetchNotices(c.Request.Context(), row, s.hub.OnlinePeer(row.ConnectorID))
+	if err != nil {
+		rpcFailure(c, err, "notices")
+		return
+	}
+	c.JSON(200, gin.H{"notices": list, "serverTime": nowISO()})
+}
+
+func (s *Server) requireCapability(c *gin.Context, row session, peer *devicechannel.Peer, id string) bool {
+	raw, err := s.fetchCapabilities(c.Request.Context(), row, peer)
+	if err != nil {
+		rpcFailure(c, err, "capabilities")
+		return false
+	}
+	for _, entry := range s.effectiveCapabilities(row, raw)["capabilities"].([]map[string]any) {
+		if entry["capabilityId"] == id && flag(entry, "supported") && flag(entry, "available") && flag(entry, "allowed") {
+			return true
+		}
+	}
+	fail(c, 409, "session capability is unavailable: "+id)
+	return false
+}
+
+func (s *Server) sessionCatalog(method, field string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		row, ok := s.loadSession(c)
+		if !ok {
+			return
+		}
+		peer := s.hub.OnlinePeer(row.ConnectorID)
+		params := map[string]any{"runtime": row.RuntimeType, "runtimeId": row.RuntimeID, "sessionId": row.ID, "limit": 200}
+		if method == "session.commands" {
+			limit, ok := intParam(c, "limit", 100, 1, 1000)
+			if !ok {
+				return
+			}
+			if !s.requireCapability(c, row, peer, "session.commands") {
+				return
+			}
+			params = sessionParams(row)
+			params["limit"] = limit
+			if query, present := c.GetQuery("query"); present && len(query) <= 4096 {
+				params["query"] = query
+			}
+		}
+		result, err := s.sessionRPC(c.Request.Context(), row, peer, method, params)
+		if err != nil {
+			rpcFailure(c, err, field)
+			return
+		}
+		if !validCatalogField(field, result[field]) {
+			rpcFailure(c, errRuntimeReply, field)
+			return
+		}
+		c.JSON(200, gin.H{field: result[field], "serverTime": nowISO()})
+	}
+}
+
+func validCatalogField(field string, value any) bool {
+	if field == "commands" {
+		_, ok := value.([]any)
+		return ok
+	}
+	return objectValue(value) != nil
+}
+
+func (s *Server) sessionSelections(c *gin.Context) {
+	var input struct {
+		Selections map[string]*string `json:"selections"`
+	}
+	if !jsonBody(c, &input) {
+		return
+	}
+	if len(input.Selections) < 1 || len(input.Selections) > 32 {
+		fail(c, 422, "selections must contain 1 to 32 entries")
+		return
+	}
+	for key, value := range input.Selections {
+		if key == "" || len(key) > 128 || value != nil && len(*value) > 1024 {
+			fail(c, 422, "invalid selection")
+			return
+		}
+	}
+	row, ok := s.loadSession(c)
+	if !ok {
+		return
+	}
+	if !row.Takeover || row.ArchivedAt != nil || row.SourceAvailability != "available" {
+		fail(c, 409, "session is not available for selection changes")
+		return
+	}
+	peer := s.hub.OnlinePeer(row.ConnectorID)
+	params := sessionParams(row)
+	params["selections"] = input.Selections
+	result, err := s.sessionRPC(c.Request.Context(), row, peer, "session.selections.update", params)
+	if err != nil {
+		rpcFailure(c, err, "selections")
+		return
+	}
+	if result["ok"] == false {
+		fail(c, 409, gin.H{"code": result["code"], "message": result["message"]})
+		return
+	}
+	if raw := objectValue(result["state"]); raw != nil {
+		s.storeState(row, peer, raw)
+	} else {
+		_ = s.fetchState(c.Request.Context(), row, peer)
+	}
+	c.JSON(200, gin.H{"ok": true, "state": s.currentLive(row).state, "connectorResult": result, "serverTime": nowISO()})
+}
+
+func (s *Server) syncSession(c *gin.Context) {
+	row, ok := s.loadSession(c)
+	if !ok {
+		return
+	}
+	if row.ExternalSessionID == nil {
+		fail(c, 409, "session has no external runtime id")
+		return
+	}
+	result, err := s.sessionRPC(c.Request.Context(), row, s.hub.OnlinePeer(row.ConnectorID), "session.sync", sessionParams(row))
+	if err != nil {
+		rpcFailure(c, err, "sync")
+		return
+	}
+	rpcResult(c, true, result, "", "")
+}
+
+func (s *Server) ingestLive(ctx context.Context, connector string, item notification) *rejection {
+	data, err := decodeObject(item.Params)
+	if err != nil {
+		return rejected(item.Method, "invalid_runtime_update", "invalid live payload")
+	}
+	idData := data
+	if child := objectValue(data["state"]); jsonText(data["sessionId"]) == "" && child != nil {
+		idData = child
+	}
+	if child := objectValue(data["notice"]); jsonText(data["sessionId"]) == "" && child != nil {
+		idData = child
+	}
+	id := sessionIdentity{jsonText(idData["sessionId"]), jsonText(data["runtime"]), jsonText(data["runtimeType"]), jsonText(data["runtimeId"]), jsonText(data["externalSessionId"])}
+	if hint := objectValue(idData["source"]); id.Runtime == "" && hint != nil && jsonText(hint["runtime"]) != "platform" {
+		id.Runtime, id.RuntimeID = jsonText(hint["runtime"]), jsonText(hint["runtimeId"])
+	}
+	peer := s.hub.OnlinePeer(connector)
+	if item.Method == "runtime.catalog.updated" && id.SessionID == "" {
+		return s.ingestRuntimeCatalog(ctx, connector, item, data, peer)
+	}
+	if item.Method == "runtime.capability.updated" && id.SessionID == "" {
+		set := objectValue(data["capabilitySet"])
+		if set == nil {
+			set = data
+		}
+		if list, ok := set["capabilities"].([]any); ok && len(list) > 0 {
+			id.SessionID = jsonText(objectValue(list[0])["sessionId"])
+		}
+		if id.SessionID == "" {
+			return nil
+		}
+	}
+	if !id.acceptable() {
+		return rejected(item.Method, "invalid_runtime_update", "sessionId is required")
+	}
+	row, err := resolveSession(s.db.WithContext(ctx), connector, id, false)
+	if errors.Is(err, gorm.ErrRecordNotFound) || peer == nil {
+		return nil
+	}
+	if err != nil {
+		return sessionIngestError(item.Method, err)
+	}
+	switch item.Method {
+	case "session.state.updated", "runtime.state.updated":
+		state := objectValue(data["state"])
+		if state == nil {
+			state = data
+		}
+		if !s.storeState(row, peer, state) {
+			return rejected(item.Method, "invalid_runtime_state", "runtime state does not match the session")
+		}
+	case "notice.upsert", "runtime.notice.updated":
+		raw := data["notice"]
+		if raw == nil {
+			raw = data
+		}
+		n := validNotice(row, raw)
+		if n == nil {
+			return rejected(item.Method, "invalid_runtime_notices", "invalid notice")
+		}
+		noticeID := jsonText(n["noticeId"])
+		changed := s.updateLive(row, peer, func(p *liveParts) bool {
+			if valueNumber(n["revision"]) < valueNumber(p.notices[noticeID]["revision"]) {
+				return false
+			}
+			p.notices = maps.Clone(p.notices)
+			if p.notices == nil {
+				p.notices = map[string]map[string]any{}
+			}
+			p.notices[noticeID] = n
+			return true
+		})
+		if changed {
+			s.recordApprovalNotice(ctx, row, n)
+			s.streams.liveChanged(row, "runtime.notice.updated", gin.H{"notice": n})
+		}
+	case "runtime.notice.snapshot":
+		items, ok := data["notices"].([]any)
+		if !ok || len(items) > 256 {
+			return rejected(item.Method, "invalid_runtime_notices", "invalid notice snapshot")
+		}
+		list := make([]map[string]any, 0, len(items))
+		index := make(map[string]map[string]any, len(items))
+		for _, raw := range items {
+			n := validNotice(row, raw)
+			if n == nil {
+				return rejected(item.Method, "invalid_runtime_notices", "invalid notice")
+			}
+			list = append(list, n)
+			index[jsonText(n["noticeId"])] = n
+		}
+		if s.updateLive(row, peer, func(p *liveParts) bool { p.notices = index; return true }) {
+			for _, notice := range list {
+				s.recordApprovalNotice(ctx, row, notice)
+			}
+			s.streams.liveChanged(row, "runtime.notice.snapshot", gin.H{"notices": list})
+		}
+	case "runtime.capability.updated":
+		raw := data["capabilitySet"]
+		if raw == nil {
+			raw = data
+		}
+		set := normalizeCapabilitySet(raw)
+		if set == nil {
+			return rejected(item.Method, "invalid_capability_set", "invalid runtime capability set")
+		}
+		s.storeCapabilities(row, peer, set)
+	case "runtime.catalog.updated":
+		s.storeCatalog(row, peer, data)
+	case "runtime.error":
+		s.usageObservation(ctx, row, "runtime_error", digest(string(item.Params))+"|"+clock().Format("2006-01-02T15:04"), "", nil)
+		s.streams.liveChanged(row, "runtime.refetch_required", gin.H{"reason": "runtime_error"})
+	}
+	return nil
+}
+
+func (s *Server) storeCatalog(row session, peer *devicechannel.Peer, data map[string]any) {
+	typ := jsonText(data["catalogType"])
+	if (typ == "model" || typ == "permission") && objectValue(data["catalog"]) != nil {
+		s.updateLive(row, peer, func(p *liveParts) bool {
+			p.catalogs = maps.Clone(p.catalogs)
+			if p.catalogs == nil {
+				p.catalogs = map[string]any{}
+			}
+			p.catalogs[typ] = data["catalog"]
+			return true
+		})
+		s.streams.liveChanged(row, "runtime.catalog.updated", gin.H{"catalogType": typ, "catalog": data["catalog"]})
+	}
+}
+
+func (s *Server) ingestRuntimeCatalog(ctx context.Context, connector string, item notification, data map[string]any, peer *devicechannel.Peer) *rejection {
+	runtime, instance := identityValues(jsonText(data["runtime"]), jsonText(data["runtimeType"]), jsonText(data["runtimeId"]))
+	if peer == nil || !validRuntimeIdentity(runtime, instance) {
+		return nil
+	}
+	var rows []session
+	err := s.db.WithContext(ctx).Where("connector_id = ? AND runtime_type = ? AND runtime_id = ?", connector, runtime, instance).Find(&rows).Error
+	if err != nil {
+		return sessionIngestError(item.Method, err)
+	}
+	for _, row := range rows {
+		s.storeCatalog(row, peer, data)
+	}
+	return nil
+}

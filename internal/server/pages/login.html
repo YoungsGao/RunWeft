@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · Agents Anywhere Go</title>
+  <script src="/assets/login.js" defer></script>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.55 system-ui, sans-serif; }
+    body { margin: 0; background: light-dark(#edf2eb, #15221c); color: light-dark(#142b20, #e5f2ea); }
+    main { box-sizing: border-box; width: min(100%, 35rem); margin: 8vh auto; padding: 2rem; }
+    h1 { font-size: clamp(1.7rem, 6vw, 2.55rem); line-height: 1.15; margin: 0 0 1.5rem; }
+    label { display: block; margin: 0 0 1.1rem; font-weight: 600; }
+    input { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; }
+    input, button { font: inherit; border: 1px solid light-dark(#567364, #94af9e); border-radius: .4rem; padding: .6rem .8rem; }
+    button { cursor: pointer; }
+    button[type=submit], #approve { background: #126044; color: white; }
+    button:disabled { opacity: .65; cursor: wait; }
+    #error { color: light-dark(#a21a22, #ffafb1); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 id="heading">登录 Agents Anywhere Go</h1>
+    <p id="notice" hidden></p>
+    <p id="error" role="alert" hidden></p>
+    <form id="login" hidden>
+      <label>邮箱<input type="email" name="email" autocomplete="username" required></label>
+      <label id="display" hidden>显示名称<input name="displayName" maxlength="64" autocomplete="nickname"></label>
+      <label>密码<input type="password" name="password" autocomplete="current-password" required></label>
+      <label id="setup" hidden>初始化口令<input type="password" name="setupToken" autocomplete="off"></label>
+      <button id="sign-in" type="submit">登录</button>
+    </form>
+    <section id="consent" hidden aria-label="授权确认">
+      <p id="request"></p>
+      <button id="approve" type="button">同意授权</button>
+      <button id="deny" type="button">取消</button>
+    </section>
+    <noscript>请启用 JavaScript 完成登录和授权。</noscript>
+  </main>
+</body>
+</html>

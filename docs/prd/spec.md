@@ -41,6 +41,10 @@ PRD v1.1 · 2026-11-18 · 规划稿
 
 ## Go Server
 
+S01–S07 的代码位置、接口合同和联调结果见[后端技术文档](../backend/s01-s07.md)。初学者可从[后端学习手册](../learning/backend-s01-s07.md)开始。
+S08–S13 的实现见[会话、Timeline 与 Runtime 技术文档](../backend/s08-s13.md)和[配套学习手册](../learning/backend-s08-s13.md)。
+S14–S24 的实现和验收记录见[服务端技术文档](../backend/s14-s24.md)和[零基础学习手册](../learning/backend-s14-s24.md)。
+
 | ID | 阶段 | 需求 | 验收标准 |
 | --- | --- | --- | --- |
 | S01 | M1 | HTTP 与健康入口 | 保留基线路径、方法、状态码、错误结构和健康响应；原插件服务探测通过 |
@@ -81,6 +85,8 @@ PRD v1.1 · 2026-11-18 · 规划稿
 
 ## 实验室部署与质量
 
+本轮按 D01–D09 推进，Pi 接入及 Pi 专项验收暂缓。运行说明和已获取的证据见[部署技术文档](../backend/d01-d09.md)与[零基础教程](../learning/deployment-d01-d09.md)。
+
 | ID | 阶段 | 需求 | 验收标准 |
 | --- | --- | --- | --- |
 | D01 | M1–M2 | 实验室 Docker Compose | 构建 Go Server 镜像并固定 MySQL 与执行端依赖；全新环境按文档启动后原手机可访问 Server，Pi 依赖在执行机可用 |
@@ -94,6 +100,8 @@ PRD v1.1 · 2026-11-18 · 规划稿
 | D09 | M1–M4 | 自动化兼容验证 | Schema/fixture、HTTP/WS/MeshCall 集成、真实 MySQL、并发检查和原版手机 E2E 各有记录；仅 mock 通过不能认定远程可用 |
 
 ## 可选 MQ 增强
+
+实现、部署与验收记录见[异步任务技术手册](../backend/e01-e02.md)和[零基础消息队列教程](../learning/async-jobs-e01-e02.md)。
 
 | ID | 阶段 | 需求 | 验收标准 |
 | --- | --- | --- | --- |

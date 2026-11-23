@@ -7,3 +7,7 @@ Thumbs.db
 !.env.example
 coverage/
 .openai/
+/.secrets/
+/backups/
+/compose.phone.yaml
+__pycache__/

@@ -1,0 +1,11 @@
+services:
+  server:
+    environment:
+      AA_WEB_DIR: /srv/web
+    volumes:
+      - type: bind
+        source: ${AA_WEB_EXPORT:?set AA_WEB_EXPORT to the frozen web-next/out directory}
+        target: /srv/web
+        read_only: true
+        bind:
+          create_host_path: false

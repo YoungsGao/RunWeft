@@ -1,0 +1,39 @@
+services:
+  server:
+    environment:
+      AA_PUBLIC_ORIGIN: ${AA_PUBLIC_ORIGIN:?set AA_PUBLIC_ORIGIN to the HTTPS origin}
+      AA_TRUSTED_PROXIES: 172.31.251.2/32
+    networks:
+      default: {}
+      edge: {}
+    # Compose >= 2.24.4 supports !reset.
+    ports: !reset []
+  caddy:
+    image: caddy:2.11.2-alpine@sha256:834468128c7696cec0ceea6172f7d692daf645ae51983ca76e39da54a97c570d
+    restart: unless-stopped
+    environment:
+      AA_DOMAIN: ${AA_DOMAIN:?set AA_DOMAIN to the HTTPS hostname}
+      AA_CADDY_TLS_DIRECTIVE: ${AA_CADDY_TLS_DIRECTIVE:-}
+    networks:
+      edge:
+        ipv4_address: 172.31.251.2
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.31.251.0/28
+          # Keep the proxy's trusted address outside Server's dynamic pool.
+          ip_range: 172.31.251.8/29
+volumes:
+  caddy-data:
+  caddy-config:

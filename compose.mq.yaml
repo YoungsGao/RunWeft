@@ -1,0 +1,36 @@
+services:
+  rabbitmq:
+    image: rabbitmq:4.3.2-alpine@sha256:835cbc6fabceedef7a3b0ce3195a17adccb753a3ba645bdd61c5557b6e4bf580
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: agents
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export RABBITMQ_DEFAULT_PASS="$$(cat /run/secrets/rabbitmq_password)"
+        exec docker-entrypoint.sh rabbitmq-server
+    secrets:
+      - rabbitmq_password
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+  server:
+    secrets:
+      - rabbitmq_url
+    environment:
+      AA_RABBITMQ_URL_FILE: /run/secrets/rabbitmq_url
+
+volumes:
+  rabbitmq-data:
+
+secrets:
+  rabbitmq_password:
+    file: ${AA_SECRET_DIR:-.secrets}/rabbitmq_password
+  rabbitmq_url:
+    file: ${AA_SECRET_DIR:-.secrets}/rabbitmq_url

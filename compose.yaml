@@ -1,0 +1,89 @@
+services:
+  mysql:
+    image: mysql:8.4.8@sha256:2952e3be7807f06fc18de50b3ea1a632d5c70d63482ff7d7376fe3aa8999babf
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: agents_anywhere
+      MYSQL_USER: agents
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql_password
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+    volumes:
+      - mysql-data:/var/lib/mysql
+    secrets:
+      - mysql_password
+      - mysql_root_password
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$(cat /run/secrets/mysql_password) mysql --protocol=tcp --host=127.0.0.1 --user=agents agents_anywhere -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+  redis:
+    image: redis:7.4.8-alpine@sha256:7aec734b2bb298a1d769fd8729f13b8514a41bf90fcdd1f38ec52267fbaa8ee6
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  server:
+    build: .
+    image: ${AA_SERVER_IMAGE:-agents-anywhere-go:lab}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      AA_LISTEN: 0.0.0.0:8080
+      GIN_MODE: release
+      AA_SECRET_FILE: /run/secrets/aa_secret
+      AA_SETUP_TOKEN_FILE: /run/secrets/setup_token
+      AA_PUBLIC_ORIGIN: ${AA_PUBLIC_ORIGIN:-}
+      AA_REGISTRATION_OPEN: ${AA_REGISTRATION_OPEN:-false}
+      AA_REDIS_URL: ${AA_REDIS_URL:-redis://redis:6379/0}
+      AA_FILES_DIR: /var/lib/agents-anywhere/files
+      AA_ALLOWED_ORIGINS: ${AA_ALLOWED_ORIGINS:-}
+      AA_TRUSTED_PROXIES: ${AA_TRUSTED_PROXIES:-}
+      AA_TOKENS_URL: ${AA_TOKENS_URL:-}
+      AA_LOG_LEVEL: ${AA_LOG_LEVEL:-info}
+      AA_MYSQL_ADDRESS: mysql:3306
+      AA_MYSQL_DATABASE: agents_anywhere
+      AA_MYSQL_USER: agents
+      AA_MYSQL_PASSWORD_FILE: /run/secrets/mysql_password
+    secrets:
+      - aa_secret
+      - mysql_password
+      - setup_token
+    volumes:
+      - files-data:/var/lib/agents-anywhere/files
+    ports:
+      - "127.0.0.1:${AA_PORT:-8080}:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "agents-server", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "5"
+volumes:
+  mysql-data:
+  files-data:
+secrets:
+  aa_secret:
+    file: ${AA_SECRET_DIR:-.secrets}/aa_secret
+  mysql_password:
+    file: ${AA_SECRET_DIR:-.secrets}/mysql_password
+  mysql_root_password:
+    file: ${AA_SECRET_DIR:-.secrets}/mysql_root_password
+  setup_token:
+    file: ${AA_SECRET_DIR:-.secrets}/setup_token

@@ -1,0 +1,19 @@
+services:
+  data-tools:
+    image: mysql:8.4.8@sha256:2952e3be7807f06fc18de50b3ea1a632d5c70d63482ff7d7376fe3aa8999babf
+    profiles: [maintenance]
+    user: "0"
+    entrypoint: ["/bin/sh", "/scripts/data-maintenance.sh"]
+    environment:
+      AA_BACKUP_UID: ${AA_BACKUP_UID:-0}
+      AA_BACKUP_GID: ${AA_BACKUP_GID:-0}
+    secrets:
+      - mysql_password
+    volumes:
+      - files-data:/files
+      - ./deploy/data-maintenance.sh:/scripts/data-maintenance.sh:ro
+      - type: bind
+        source: ${AA_BACKUP_DIR:?set by the snapshot script}
+        target: /snapshot
+        bind:
+          create_host_path: false
