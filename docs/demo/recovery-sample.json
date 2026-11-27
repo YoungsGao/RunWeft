@@ -1,0 +1,74 @@
+{
+  "setup": {
+    "database": "MySQL 8.4.8",
+    "server_instances": 1,
+    "redis": "disabled",
+    "connector": "controlled test peer",
+    "model_calls": 0,
+    "clients": "local HTTP and WebSocket test clients"
+  },
+  "runs_per_scenario": 3,
+  "lost_reply": {
+    "passed": 3,
+    "duplicate_starts": 0,
+    "samples": [
+      {
+        "after_evidence_http_status": 200,
+        "before_evidence_http_status": 409,
+        "duplicate_starts": 0,
+        "execution_starts": 1,
+        "first_http_status": 503
+      },
+      {
+        "after_evidence_http_status": 200,
+        "before_evidence_http_status": 409,
+        "duplicate_starts": 0,
+        "execution_starts": 1,
+        "first_http_status": 503
+      },
+      {
+        "after_evidence_http_status": 200,
+        "before_evidence_http_status": 409,
+        "duplicate_starts": 0,
+        "execution_starts": 1,
+        "first_http_status": 503
+      }
+    ]
+  },
+  "reconnect": {
+    "passed": 3,
+    "disconnected_to_restored_ms": {
+      "min": 23.97,
+      "median": 23.992,
+      "max": 24.312
+    },
+    "reconnect_to_restored_ms": {
+      "min": 9.988,
+      "median": 10.358,
+      "max": 11.541
+    },
+    "samples": [
+      {
+        "disconnected_to_restored_us": 23970,
+        "live_stream_resumed": true,
+        "matches_continuous_client": true,
+        "reconnect_to_restored_us": 11541,
+        "recovered_timeline_events": 2
+      },
+      {
+        "disconnected_to_restored_us": 24312,
+        "live_stream_resumed": true,
+        "matches_continuous_client": true,
+        "reconnect_to_restored_us": 9988,
+        "recovered_timeline_events": 2
+      },
+      {
+        "disconnected_to_restored_us": 23992,
+        "live_stream_resumed": true,
+        "matches_continuous_client": true,
+        "reconnect_to_restored_us": 10358,
+        "recovered_timeline_events": 2
+      }
+    ]
+  }
+}

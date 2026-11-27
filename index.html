@@ -1,2 +1,46 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=./docs/prd/"><title>Agents Anywhere Go · 项目文档</title><script>location.replace('./docs/prd/'+location.hash);</script></head><body><a href="./docs/prd/">打开 Agents Anywhere Go 项目文档</a></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="续栈 RunWeft，自托管的远程编程 Agent 会话服务。查看真实任务回放，了解消息回执与断线恢复的实现。">
+  <title>续栈 RunWeft · 远程 Agent 会话服务</title>
+  <link rel="icon" href="./docs/prd/favicon.svg">
+  <link rel="stylesheet" href="./docs/portfolio.css">
+  <script>
+    if (/^#(overview|requirements|architecture|roadmap|acceptance)(\/|$)/.test(location.hash)) {
+      location.replace('./docs/prd/' + location.hash);
+    }
+  </script>
+</head>
+<body>
+  <header class="bar">
+    <a class="wordmark" href="./"><span class="mark" aria-hidden="true">≋</span>RunWeft</a>
+    <nav aria-label="项目导航"><a href="./docs/prd/">技术文档</a><a href="https://github.com/YoungsGao/agents-anywhere-go">GitHub ↗</a></nav>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="title">
+      <div>
+        <p class="kind">自托管 · Go 会话服务</p>
+        <h1 id="title">续栈<span lang="en">RunWeft</span></h1>
+        <p class="lead">在工作机上运行编程 Agent，<br>在手机上接着看它的输出。</p>
+        <div class="actions"><a class="button" href="#recovery">看恢复实验 ↓</a><a href="https://github.com/YoungsGao/agents-anywhere-go#启动-go-后端">本地部署 ↗</a></div>
+      </div>
+      <figure>
+        <a href="./docs/demo/codex-replay.gif" aria-label="查看原尺寸 Codex 任务回放"><img src="./docs/demo/codex-replay.gif" width="1100" height="650" alt="Codex 根据 README 写入报告，再读回文件并回复。"></a>
+        <figcaption><b>Codex 任务回放</b><span>5 条真实会话记录</span></figcaption>
+      </figure>
+    </section>
+    <section id="recovery" aria-labelledby="results">
+      <h2 id="results">连接中断后，会话怎样恢复？</h2>
+      <p class="context">本机单实例 Go 服务连接 MySQL 8.4.8，由测试 Connector 模拟故障。每个场景运行三次。</p>
+      <div class="cases">
+        <article><h3>设备丢了回执</h3><p class="metric">0 <small>次重复启动</small></p><p>设备已经接单，服务端却没有收到确认。客户端用同一消息 ID 重试，服务端查询已有操作，等设备上报执行记录后确认送达。</p></article>
+        <article><h3>客户端中途断线</h3><p class="metric">3 / 3 <small>次补读一致</small></p><p>离线期间发生两条变化。重连端从上次读到的位置补齐记录，与持续在线端逐条一致，随后继续接收实时输出。</p></article>
+      </div>
+      <div class="links"><a href="./docs/demo/recovery-sample.json">查看逐次样本 ↗</a><a href="https://github.com/YoungsGao/agents-anywhere-go#故障恢复演示">复现实验 ↗</a></div>
+    </section>
+  </main>
+  <footer><b>RunWeft · 续栈</b><p>本项目实现 Go 服务端与恢复实验。手机端、可选 Web 工作台及 Connector 来自 <a href="https://github.com/anywhere-labs/Agents-Anywhere/tree/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008">Agents Anywhere</a>。</p></footer>
+</body>
+</html>

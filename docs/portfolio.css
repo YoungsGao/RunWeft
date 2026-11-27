@@ -1,0 +1,38 @@
+:root { color-scheme: light; font-family: Inter, "Microsoft YaHei", sans-serif; color: #192e29; background: #f8f7f0; }
+* { box-sizing: border-box; }
+body { width: min(1200px, 91%); margin: auto; }
+a { color: inherit; text-underline-offset: .25em; }
+a:hover { color: #22694f; }
+:focus-visible { outline: 3px solid #16714f; outline-offset: 4px; }
+.bar, nav, .actions, figcaption, .links { display: flex; align-items: center; gap: 1.5rem; }
+.bar { min-height: 76px; justify-content: space-between; border-bottom: 1px solid #bcc8ba; }
+.wordmark { display: inline-flex; align-items: center; gap: .55rem; font-size: 1.35rem; font-weight: 750; letter-spacing: -.04em; }
+.mark { background: #214b3e; color: #eaffbb; border-radius: 6px; padding: 0 .27em; font-size: 1.2em; }
+.bar a, .actions a { text-decoration: none; }
+nav, .actions, .links { font-size: .93rem; font-weight: 600; }
+.hero { padding: clamp(2.6rem, 6vw, 5.5rem) 0; display: grid; grid-template-columns: 4fr 6fr; align-items: center; gap: 5%; }
+.kind, .context, figcaption, footer p { color: #52645b; }
+.kind { margin: 0 0 1rem; font-size: .9rem; }
+h1 { margin: 0; font-size: clamp(3rem, 5.7vw, 5.7rem); letter-spacing: -.06em; line-height: 1.03; }
+h1 span { display: block; color: #32604e; font: italic 1.05em/1.15 Georgia, serif; }
+.lead { font-size: clamp(1.1rem, 1.7vw, 1.45rem); line-height: 1.65; margin: 1.3rem 0 1.7rem; }
+.button { padding: .8rem 1.1rem; background: #214b3e; color: white; border-radius: .35rem; }
+.button:hover { background: #32654f; color: white; }
+figure { margin: 0; background: #e4ebdf; padding: clamp(.65rem, 2vw, 1.6rem); border-radius: .65rem; }
+figure img { display: block; width: 100%; height: auto; border-radius: .3rem; }
+figcaption { margin-top: .8rem; justify-content: space-between; gap: .5rem; font-size: .82rem; }
+#recovery { border-block: 1px solid #bcc8ba; padding: 2.6rem 0; }
+h2 { margin: 0; font-size: clamp(1.55rem, 3vw, 2.4rem); letter-spacing: -.04em; }
+.context, article p, footer p { line-height: 1.7; }
+.cases { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5%; margin: 2rem 0 1.3rem; }
+article { border-top: 2px solid #65957a; padding-top: 1rem; }
+h3 { margin: 0; font-size: 1.1rem; }
+.metric { margin: .5rem 0; font: 3.15rem/1.15 Georgia, serif; color: #235a43; }
+.metric small { font: 500 .95rem/1.3 Inter, "Microsoft YaHei", sans-serif; }
+footer { padding: 1.7rem 0; }
+footer p { font-size: .88rem; margin: .55rem 0; }
+@media (max-width: 720px) {
+  .hero, .cases { grid-template-columns: 1fr; gap: 1.6rem; }
+  .bar { min-height: 62px; }
+  nav { gap: 1rem; }
+}

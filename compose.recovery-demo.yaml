@@ -1,0 +1,28 @@
+services:
+  mysql:
+    image: mysql:8.4.8@sha256:2952e3be7807f06fc18de50b3ea1a632d5c70d63482ff7d7376fe3aa8999babf
+    environment:
+      MYSQL_ROOT_PASSWORD: aa-recovery-demo-fixture-only
+      MYSQL_ROOT_HOST: "%"
+    volumes:
+      - demo-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql --protocol=tcp --host=127.0.0.1 --user=root -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 2s
+      timeout: 4s
+      retries: 40
+
+  demo:
+    build:
+      context: .
+      target: build
+    environment:
+      AA_TEST_MYSQL_DSN: root:aa-recovery-demo-fixture-only@tcp(mysql:3306)/
+      GIN_MODE: release
+    depends_on:
+      mysql:
+        condition: service_healthy
+    command: ["go", "test", "-v", "-count=1", "-run=^TestMySQLRecoveryDemo$", "./internal/server"]
+
+volumes:
+  demo-mysql:

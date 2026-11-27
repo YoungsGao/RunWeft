@@ -66,7 +66,7 @@ if (!requirements.length || new Set(requirements.map(r => r.id)).size !== requir
 }
 
 const data = {
-  title: "Agents Anywhere · Go Rewrite",
+  title: "续栈 RunWeft · Go 会话服务",
   version: "PRD v1.1",
   updated: "2026-11-18",
   baseline: "98dd0e6",

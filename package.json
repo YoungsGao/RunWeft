@@ -1,9 +1,9 @@
 {
-  "name": "agents-anywhere-go-prd",
+  "name": "runweft-portfolio",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Protocol-compatible Go rewrite specification for Agents Anywhere",
+  "description": "RunWeft project showcase and technical specification",
   "scripts": {
     "sync": "node scripts/sync-spec.mjs",
     "dev": "node scripts/serve.mjs",

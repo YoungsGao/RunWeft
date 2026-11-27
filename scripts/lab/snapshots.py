@@ -81,7 +81,7 @@ def write_manifest(directory, project):
 def verify_snapshot(directory):
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("format") != "agents-anywhere-go/mysql-v1":
-        raise ValueError("Expected an Agents Anywhere Go MySQL snapshot.")
+        raise ValueError("Expected a compatible RunWeft MySQL snapshot.")
     hashes = manifest["sha256"]
     if not BASE_FILES <= hashes.keys() <= BASE_FILES | set(STATE_ARCHIVES.values()):
         raise ValueError("The snapshot file list is invalid.")
@@ -178,7 +178,7 @@ def restore(args, compose):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="Snapshot or restore an isolated Agents Anywhere Go lab.")
+    cli = argparse.ArgumentParser(description="Snapshot or restore an isolated RunWeft lab.")
     cli.add_argument("action", choices=["backup", "verify", "restore"])
     cli.add_argument("snapshot", type=Path)
     cli.add_argument("--project", required=False)

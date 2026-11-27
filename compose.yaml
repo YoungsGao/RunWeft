@@ -28,7 +28,7 @@ services:
       retries: 12
   server:
     build: .
-    image: ${AA_SERVER_IMAGE:-agents-anywhere-go:lab}
+    image: ${AA_SERVER_IMAGE:-runweft:lab}
     restart: unless-stopped
     stop_grace_period: 30s
     read_only: true
