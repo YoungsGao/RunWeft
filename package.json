@@ -13,7 +13,7 @@
   "scripts": {
     "sync": "node scripts/sync-spec.mjs",
     "dev": "node scripts/serve.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs integrations/codebuddy-desktop/*.test.js"
   },
   "engines": { "node": ">=20" }
 }

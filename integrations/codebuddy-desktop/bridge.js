@@ -8,7 +8,7 @@ function runtimeState(data) {
   const lastRequest = data.requests.at(-1);
   // A fast turn can start and finish between polls. Its final idle state
   // must still differ from the previous turn's idle state on the server.
-  return { status: data.busy ? 'running' : 'idle',
+  return { status: data.waiting ? 'waiting_approval' : data.busy ? 'running' : 'idle',
     selections: data.modelId ? { model: data.modelId } : {},
     metadata: { nativeRequestId: lastRequest?.id || null } };
 }
@@ -40,7 +40,7 @@ class Bridge {
   async run() {
     while (!this.abort.signal.aborted) {
       try { await this.connect(); }
-      catch (err) { if (!this.abort.signal.aborted) this.host.log(err.message); }
+      catch (err) { if (!this.abort.signal.aborted && this.host.log) this.host.log(err.message); }
       if (!this.abort.signal.aborted) await delay(2500);
     }
   }
@@ -53,7 +53,7 @@ class Bridge {
       headers: { Authorization: bearer }, handshakeTimeout: 6000, maxPayload: 1024 * 1024
     });
     this.ws = ws;
-    ws.on('error', err => this.host.log(err.message));
+    ws.on('error', err => { if (this.host.log) this.host.log(err.message); });
     try {
       await new Promise((resolve, reject) => {
         ws.once('open', resolve);
@@ -72,8 +72,14 @@ class Bridge {
       } }]);
       this.seen.clear();
       this.publishedState = undefined;
+      this.failures = 0;
       while (!signal.aborted && ws.readyState === WebSocket.OPEN) {
-        await this.sync(ingest);
+        try { await this.sync(ingest); this.failures = 0; }
+        catch (err) {
+          // 历史文件暂时缺失或 IDE 正在写入时，连接保持，下一轮重试。
+          if ((this.failures = (this.failures || 0) + 1) === 1 && this.host.log) this.host.log('同步重试：' + err.message);
+          if (this.failures >= 10) throw err;
+        }
         await delay(1200);
       }
     } finally { ws.terminate(); }
@@ -82,20 +88,30 @@ class Bridge {
     const data = await snapshot(this.binding.dir, this.sid);
     const { items, requests } = data;
     const turn = this.host.get(this.journalKey);
-    const user = turn && items.find(i => i.role === 'user' && i.orderSeq > turn.after && i.contentHash === turn.hash);
-    if (user) user.source.clientMessageId = turn.client;
+    const arrive = turn && !turn.arrived && items.find(i =>
+      i.role === 'user' && i.orderSeq > turn.after && i.contentHash === turn.hash);
+    if (arrive) {
+      arrive.source.clientMessageId = turn.client;
+      await this.host.save(this.journalKey, { ...turn, arrived: true });
+    }
+    const user = arrive || (turn && items.find(i =>
+      i.role === 'user' && i.contentHash === turn.hash && (i.source?.clientMessageId === turn.client ||
+        (turn.arrived && i.orderSeq > turn.after))));
     const changed = items.filter(i => this.seen.get(i.id) !== i.revision);
     for (let n = 0; n < changed.length; n += 30) {
       const batch = changed.slice(n, n + 30);
       await ingest(batch.map(item => ({ method: 'timeline.itemUpsert', params: { sessionId: this.sid, item } })));
       for (const item of batch) this.seen.set(item.id, item.revision);
     }
-    const req = user && requests.find(r => r.messages.includes(user.id));
-    const outcome = { complete: 'completed', completed: 'completed', cancelled: 'cancelled', canceled: 'cancelled',
-      interrupted: 'interrupted', failed: 'failed' }[req?.state];
-    if (outcome && !turn.done) {
-      await ingest([{ method: 'session.turnEnded', params: { sessionId: this.sid, turnId: turn.client, outcome } }]);
-      await this.host.save(this.journalKey, { ...turn, done: true });
+    if (turn && !turn.done && user) {
+      const req = requests.find(r => (r.messages || []).includes(user.id));
+      const outcome = { complete: 'completed', completed: 'completed', cancelled: 'cancelled', canceled: 'cancelled',
+        interrupted: 'interrupted', failed: 'failed' }[req?.state] ||
+        (req && !data.busy && !data.waiting ? 'completed' : null);
+      if (outcome) {
+        await ingest([{ method: 'session.turnEnded', params: { sessionId: this.sid, turnId: turn.client, outcome } }]);
+        await this.host.save(this.journalKey, { ...turn, done: true });
+      }
     }
     const state = runtimeState(data);
     const signature = JSON.stringify(state);
@@ -143,7 +159,7 @@ class Bridge {
       try {
         const data = await snapshot(this.binding.dir, this.sid);
         const turn = this.host.get(this.journalKey);
-        if (data.busy || (turn && !turn.done)) throw new Error('请等待这一轮回复完成后再切换模型');
+        if (data.busy || data.waiting || (turn && !turn.done)) throw new Error('请等待这一轮回复完成后再切换模型');
         const selection = await this.host.selectModel(this.binding.id, model);
         if (selection.modelId !== model) throw new Error('CodeBuddy 未确认模型切换');
         return { ok: true, state: runtimeState({ ...data, modelId: selection.modelId }) };
@@ -154,24 +170,37 @@ class Bridge {
       return { state: runtimeState(data) };
     }
     if (method !== 'session.send_message') throw new Error('桌面桥接不支持该操作');
-    if (!p.clientMessageId || typeof p.content !== 'string' || !p.content.trim() || p.attachments?.length)
-      throw new Error('仅支持纯文本消息');
+    if (!p.clientMessageId || typeof p.content !== 'string' || !p.content.trim()) throw new Error('仅支持文字消息');
+    if (p.attachments?.length) throw new Error('桌面续聊暂不支持附件：请把图片或文件放入项目目录，让助手直接读取');
     if (this.dispatching) throw new Error('上一条消息正在派发');
     this.dispatching = true;
     try {
       const prior = this.host.get(this.journalKey);
       if (prior?.client === p.clientMessageId) {
-        if (prior.hash !== hash(p.content) || !prior.done) throw new Error('已有派发记录，请检查桌面会话');
-        return { ok: true };
+        if (prior.hash !== hash(p.content)) throw new Error('已有派发记录，请检查桌面会话');
+        if (prior.done || prior.arrived) return { ok: true };
+        // 已尝试派发但桌面始终没有出现这条消息：核对后重发，桥接与桌面的
+        // file lock 保证同一时刻只有一个窗口写入。
+        if (prior.sent && Date.now() - prior.at < 15000) throw new Error('消息正在派发，请稍候');
       }
-      if (prior && !prior.done) throw new Error('请等待上一轮桌面对话完成');
+      const waiting = prior && !prior.done && !prior.arrived && prior.client !== p.clientMessageId;
+      if (waiting) throw new Error('请等待上一轮桌面对话完成');
       const data = await snapshot(this.binding.dir, this.sid);
-      if (data.busy || (!this.binding.explicit && await this.host.active() !== this.binding.id))
+      if (data.busy || data.waiting || (!this.binding.explicit && await this.host.active() !== this.binding.id))
         throw new Error('请在桌面打开绑定的对话并等待空闲');
       if (this.abort.signal.aborted) throw new Error('共享已停止');
-      await this.host.save(this.journalKey, { client: p.clientMessageId, hash: hash(p.content),
-        after: data.items.at(-1)?.orderSeq || 0, done: false });
-      const result = await this.host.send(this.binding.id, p.content);
+      const journal = { client: p.clientMessageId, hash: hash(p.content),
+        after: data.items.filter(i => i.role === 'user').at(-1)?.orderSeq || 0, done: false, arrived: false, sent: false, at: Date.now() };
+      await this.host.save(this.journalKey, journal);
+      let result;
+      try {
+        await this.host.save(this.journalKey, { ...journal, sent: true, at: Date.now() });
+        result = await this.host.send(this.binding.id, p.content);
+      } catch (err) {
+        // 发送结果未知：保留 journal，重试同一消息时先观察是否已到达桌面。
+        await this.host.save(this.journalKey, journal);
+        throw new Error('桌面未确认发送（' + err.message + '）。稍后重试同一条消息会先核对是否已到达');
+      }
       if (result?.error === 'conversation_not_found') {
         await this.host.save(this.journalKey, prior);
         throw new Error('这个 IDE 窗口无法打开所选对话，请从对话所属工作目录连接');

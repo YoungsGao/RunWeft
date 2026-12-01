@@ -52,7 +52,7 @@ function activate(context) {
       const label = '共享此对话';
       if (await vscode.window.showInformationMessage(
         '将当前 CodeBuddy 对话（' + id.slice(-8) + '）的 ' + items.length +
-        ' 条文本记录同步到本机 RunWeft，允许已配对账号向此对话发送文字。', { modal: true }, label) !== label) return;
+        ' 条记录（含思考与工具调用）同步到本机 RunWeft，允许已配对账号向此对话发送文字。', { modal: true }, label) !== label) return;
       let config;
       const saved = state.get('device');
       if (saved) {

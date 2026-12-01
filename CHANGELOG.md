@@ -4,6 +4,13 @@
 
 ## 未发布
 
+### CodeBuddy 桌面续聊
+- 运行中的回复先行显示（约每 1.2 秒增量刷新），完成后补齐最终文字
+- 思考过程显示为推理条目，工具调用识别为工具卡片（命令 / 文件修改 / 搜索），未知块类型跳过而不报错
+- 请求等待审批时上报 `waiting_approval` 状态
+- 历史文件暂时缺失或 IDE 正在写入时自动重试，连接不中断
+- 发送结果未知时保留派发记录，重试同一消息会先核对是否已到达桌面
+
 ### Connector
 - 仓库内置 RunWeft Connector（`connector/`），派生自上游连接器快照 98dd0e6，补中文安装、配对、后台运行与排障指南
 - README、首页能力区与架构图、NOTICE 同步说明 Connector 的获取与安装方式
@@ -13,17 +20,14 @@
 - 新增 LICENSE（Apache 2.0）、NOTICE（含上游出处与早期 MIT 片段声明）、SECURITY、CONTRIBUTING 与更新日志
 - README 重构为项目门面：新增徽章、架构图、能力概览与里程碑状态
 
-### CodeBuddy 接入
-- 新增 CodeBuddy 桌面续聊扩展（`integrations/codebuddy-desktop`），把 CodeBuddy CN 桌面对话绑定到本机 RunWeft 服务，支持在手机上接管已有对话
-- 服务端支持通过 Connector 以 `codebuddy --acp` 启动 CodeBuddy Code 会话
-- 桌面扩展补充原生模型切换命令（含安装文件哈希校验与还原）
-
 ### 修复
-- 修复 `scripts/sync-spec.mjs` 文件尾部残留 NUL 字节导致 Node 无法解析、CI 失败的问题
+- 修复 `scripts/sync-spec.mjs` 与 PRD 页面文件尾部残留 NUL 字节导致 Node 无法解析、CI 失败的问题
 
 ## 0.1 – 2026-11-27
 
 首个可运行版本（提交 `4d32957`）：
 
 - Go 服务端：认证与 OAuth、设备与配对、会话与 Timeline 持久化、WebSocket 实时通道、附件、终端、工作流与异步任务
-- 故障恢复：消息�
+- 故障恢复：消息回执丢失的幂等重发与客户端断线补读，附带可复现实验（`scripts/lab/recovery_demo.py`）
+- 部署：Docker Compose（Server、MySQL、Redis、可选 Caddy HTTPS 与 RabbitMQ）
+- 文档：PRD 站点、零基础学习手册与技术文档

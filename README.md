@@ -98,4 +98,87 @@ uv run anywhere-cli pair http://127.0.0.1:8080 --no-start
 uv run anywhere-cli start
 ```
 
-macOS/Linux 步骤相同。设备上线后，在网页设备页添加要使用的 Agent。完�
+macOS/Linux 步骤相同。设备上线后，在网页设备页添加要使用的 Agent。完整说明见 [Connector 使用指南](connector/README.md)，CodeBuddy 的专属步骤见 [CodeBuddy 远程使用指南](docs/backend/codebuddy.md)。
+
+## CodeBuddy 桌面续聊
+
+手机远程使用 CodeBuddy 有两种方式：
+
+1. **新建会话**：从网页或手机选择工作电脑上的 CodeBuddy Runtime，Connector 用 `codebuddy --acp` 启动 CodeBuddy Code。安装、登录与配对步骤见 [CodeBuddy 远程使用指南](docs/backend/codebuddy.md)。
+2. **接管已有对话**：安装 [CodeBuddy 桌面续聊扩展](integrations/codebuddy-desktop/README.md)，把 CodeBuddy CN 桌面对话绑定到本机 RunWeft。手机可以继续这条对话，工具审批留在电脑上完成。扩展同步可见文字、思考过程与工具调用，运行中的回复会以准实时方式更新，支持原生模型切换，并以 VSIX 形式离线安装。
+
+## 故障恢复演示
+
+复现 Connector 丢回执和客户端断线补读。实验运行独立的 MySQL 和 Go 测试容器。输出包括重复启动次数、补读结果和恢复耗时。
+
+```powershell
+python scripts/lab/recovery_demo.py --runs 3
+```
+
+- [真实 Codex 执行回放](docs/demo/codex-replay.gif)
+- [自动实验的逐次结果](docs/demo/recovery-sample.json)
+- [技术文档与接口时序图](docs/backend/recovery-demo.md)
+- [零基础学习文档与动手练习](docs/learning/recovery-demo.md)
+
+## 技术文档
+
+- [零基础学习手册 · S01–S07](docs/learning/backend-s01-s07.md)
+- [零基础学习手册 · S08–S13](docs/learning/backend-s08-s13.md)
+- [零基础学习手册 · S14–S24](docs/learning/backend-s14-s24.md)
+- [技术文档与接口表 · S01–S07](docs/backend/s01-s07.md)
+- [技术文档与接口表 · S08–S13](docs/backend/s08-s13.md)
+- [技术文档与接口表 · S14–S24](docs/backend/s14-s24.md)
+- [实验室部署与质量 · D01–D09](docs/backend/d01-d09.md)
+- [零基础部署教程 · D01–D09](docs/learning/deployment-d01-d09.md)
+- [异步统计与附件任务 · E01–E02](docs/backend/e01-e02.md)
+- [零基础消息队列教程 · E01–E02](docs/learning/async-jobs-e01-e02.md)
+
+- [在线 PRD](https://youngsgao.github.io/RunWeft/docs/prd/)
+- [需求清单](https://youngsgao.github.io/RunWeft/docs/prd/#requirements)
+- [完整 Markdown 方案](docs/prd/spec.md)
+
+## 文档网站
+
+静态 HTML、CSS 和 JavaScript，无需安装依赖或构建。各项需求由原始方案生成，支持关键词搜索、模块/阶段组合筛选、详情面板和需求独立链接。
+
+需要 Node.js 20 或更新版本运行本地开发工具：
+
+```sh
+npm run dev
+npm test
+```
+
+在 `http://127.0.0.1:4173/` 浏览作品首页，通过「技术文档」进入可搜索的需求与架构说明。
+
+更新内容时修改 `docs/prd/spec.md` 和 `scripts/sync-spec.mjs` 中的展示元数据，再执行：
+
+```sh
+npm run sync
+npm test
+```
+
+GitHub Pages 使用 `main` 分支根目录发布，`.nojekyll` 保留 ES module 与静态数据。所有资源均为相对路径，不依赖外部字体、CDN 或 API。
+
+## 实施阶段
+
+| 阶段 | 内容 | 状态 |
+| --- | --- | --- |
+| M0 · 原版基线 | 同一部手机连上原 Server，能操作原 Connector；记录 Pi 的依赖与基线差异 | 已记录 |
+| M1 · Go Server 可用版 | 手机通过 Go Server 续聊、查看输出；重启后历史可读，重复摄取可验证 | 已实现 |
+| M2 · Pi Python 接入 | 原手机和 Web 可在 Go Server 选择 Pi；其他原版 Runtime 仍可照常使用 | 已实现 |
+| M3 · 工作区与故障恢复 | 两个账号隔离测试，重建容器并恢复一次真实会话 | 已实现 |
+| M4 · 服务端兼容覆盖 | 每项服务端支持声明有客户端或协议测试记录 | 推进中 |
+| M5 · MQ 学习增强 | 重复投递与失败重试可恢复 | 已实现 |
+| CodeBuddy 桌面续聊 | 绑定本机已有 CodeBuddy 对话，在手机上接管续聊 | 联调通过 |
+
+## 实现范围与来源
+
+本仓库包含 Go 服务端、RunWeft Connector（执行端）、部署工具、故障恢复实验与 CodeBuddy 桌面扩展。手机 App、可选 Web 工作台沿用 Agents Anywhere 的兼容版本。演示 GIF 根据一次真实 Codex 任务的服务端记录制作，故障实验另用受控 Connector 执行。
+
+本项目派生自 [Agents Anywhere](https://github.com/anywhere-labs/Agents-Anywhere)（Apache License 2.0）。上游源码固定在[快照 98dd0e6](https://github.com/anywhere-labs/Agents-Anywhere/tree/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008)，`connector/` 即该快照连接器的派生版本。派生说明与上游许可证文本见 [NOTICE](NOTICE)。
+
+## 许可证
+
+[Apache License 2.0](LICENSE)。Copyright 2026 RunWeft Contributors，包含来自 Agents Anywhere Contributors 的派生部分，详见 [NOTICE](NOTICE)。
+
+参与贡献前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。

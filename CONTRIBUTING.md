@@ -38,4 +38,6 @@ cd connector && uv sync && uv run pytest -q   # Connector 测试
 3. `npm test` 通过
 4. 新增或修改的公开接口在 `docs/` 下有对应说明
 
-## �
+## 许可证
+
+提交代码即表示你同意以 [Apache License 2.0](LICENSE) 授权你的贡献。上游派生关系见 [NOTICE](NOTICE)。

@@ -89,4 +89,4 @@ Go Server 管设备鉴权、转发与持久化。Connector 管本机进程和 AC
 ## 5. 验证记录
 
 - Windows 实装 `2.187.0`，冻结版 Connector 成功启动该 CLI 并完成 ACP `initialize`。实际 `session/new` 返回 `agent_authentication_required`，真实模型回复待在工作电脑完成 CLI 登录后验收。
-- [Go 端回归测试](../../internal/server/codebuddy_integration_test.go) 检查 `code
+- [Go 端回归测试](../../internal/server/codebuddy_integration_test.go) 检查 `codebuddy` 的设备发现、实例启用和会话准备，并验证登录错误能通过 HTTP 状态查询到达客户端。测试用可控 Connector、真实 Go API 和独立 MySQL。
