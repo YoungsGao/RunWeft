@@ -1,5 +1,9 @@
 # 用 Agents Anywhere 远程运行 CodeBuddy Code
 
+要在手机上继续 **CodeBuddy CN 桌面已有的对话**，请使用[桌面续聊扩展](../../integrations/codebuddy-desktop/README.md)。下文介绍从网页或手机新建 CodeBuddy Code CLI 会话的流程。
+
+2026-11-28 在 Windows 上联调了桌面续聊。CodeBuddy CN 1.106.1 的原生对话已经有一问一答，扩展配对后同步了两条记录。从 Agents Anywhere 电脑端接管并发送第二轮消息后，在原来的 CodeBuddy Agents 窗口看到回复，Go 服务端的同一份 Timeline 增至四条。手机当时位于其他网络，本次记录覆盖电脑端往返。
+
 网页或手机把任务发给 Go Server，Go Server 找到工作电脑上的 Connector，Connector 用 `codebuddy --acp` 启动 CodeBuddy Code。CodeBuddy 在工作电脑上读写项目文件，其会话输出通过 Connector 回到 Timeline。
 
 ```mermaid

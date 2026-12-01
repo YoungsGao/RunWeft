@@ -1,0 +1,35 @@
+{
+  "name": "codebuddy-desktop-bridge",
+  "displayName": "RunWeft · CodeBuddy 桌面续聊",
+  "description": "将当前 CodeBuddy CN 桌面对话绑定到本机 RunWeft 服务。",
+  "publisher": "runweft",
+  "version": "0.2.0",
+  "engines": {
+    "vscode": "^1.106.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onUri"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "runweft.connect",
+        "title": "RunWeft: 连接当前 CodeBuddy 对话"
+      },
+      {
+        "command": "runweft.stop",
+        "title": "RunWeft: 停止共享 CodeBuddy 对话"
+      }
+    ]
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}
