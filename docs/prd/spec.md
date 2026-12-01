@@ -4,12 +4,13 @@ PRD v1.2 · 2026-12-01 · 规划稿
 
 ## 目标与职责
 
-用户通过原版手机或 Web 连接实验室服务，选择设备和 Agent，继续会话、查看输出、回复审批。Go 重构范围为 Server。执行侧新增 Python 编写的 Pi Connector；DSH、Codex、Claude 和其他已支持的 Connector / Provider 均直接复用上游版本。功能按冻结组合的实际能力验收。
+用户通过原版手机或 Web 连接实验室服务，选择设备和 Agent，继续会话、查看输出、回复审批。Go 重构范围为 Server。执行侧提供本仓库内置的 RunWeft Connector（派生自上游 Python Connector，保留 Pi 专用接入并支持 Codex、Claude、DSH、CodeBuddy Code 等 Runtime）；其他已支持的 Provider 均复用上游版本。功能按冻结组合的实际能力验收。
 
 | 维护对象 | 职责与技术 |
 | --- | --- |
 | Go Server | Gin 接 HTTP/WebSocket，Service 编排操作，GORM 与显式 SQL 访问 MySQL。独立 DTO 保留字段缺省、null、分页、错误及整数精度。 |
-| Pi Python Connector | 在上游 Python Connector 框架中提供 Pi 专用接入与实验室配置，复用现有 PiProvider、ACP stdio 与设备通道。M0 记录可复用项与待补差异，M2 交付 Python 接入入口、依赖说明与集成验证。 |
+| RunWeft Connector | 仓库内置的执行端（`connector/`），派生自上游连接器快照 98dd0e6，提供 `uv sync` 安装、`anywhere-cli pair/start` 配对启动流程与中文使用指南。 |
+| Pi Python 接入 | 在 Connector 框架中提供 Pi 专用接入与实验室配置，复用现有 PiProvider、ACP stdio 与设备通道。M0 记录可复用项与待补差异，M2 交付 Python 接入入口、依赖说明与集成验证。 |
 | 其他执行端 | 直接安装冻结版本，沿用原启动器、插件、凭据、设备协议和同步文件。服务端兼容问题由 Go Server 处理。 |
 | 实验室部署 | Docker Compose 运行 Server、MySQL 与所需 Redis。执行端部署在能访问 Agent 和工作目录的主机。可与 Server 同机，也可从个人工作站主动连接。 |
 | CodeBuddy 接入 | 服务端与 Connector 复用 ACP Runtime，以 `codebuddy --acp` 启动 CodeBuddy Code 会话；`integrations/codebuddy-desktop` 提供桌面扩展，把 CodeBuddy CN 已有对话绑定为本机设备，在手机上接管续聊。扩展只同步所选会话的可见用户文字与已完成的助手文字。 |
@@ -127,5 +128,4 @@ S14–S24 的实现和验收记录见[服务端技术文档](../backend/s14-s24.
 - [Server Architecture](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/docs/server-architecture.md)
 - [API 索引](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/docs/api/README.md)
 - [实时 API](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/docs/api/realtime.md)
-- [DSH Bridge 2.0](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/contracts/dsh-bridge/2.0/README.md)
-- [本机 Connector 记录 v2](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/contracts/local-m
+- [DSH Bridge 2.0]

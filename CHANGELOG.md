@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### Connector
+- 仓库内置 RunWeft Connector（`connector/`），派生自上游连接器快照 98dd0e6，补中文安装、配对、后台运行与排障指南
+- README、首页能力区与架构图、NOTICE 同步说明 Connector 的获取与安装方式
+
 ### 品牌与文档
 - 项目更名并对外统一为 **续栈 RunWeft**，仓库地址迁移至 https://github.com/YoungsGao/RunWeft
 - 新增 LICENSE（Apache 2.0）、NOTICE（含上游出处与早期 MIT 片段声明）、SECURITY、CONTRIBUTING 与更新日志
@@ -22,6 +26,4 @@
 首个可运行版本（提交 `4d32957`）：
 
 - Go 服务端：认证与 OAuth、设备与配对、会话与 Timeline 持久化、WebSocket 实时通道、附件、终端、工作流与异步任务
-- 故障恢复：消息回执丢失的幂等重发与客户端断线补读，附带可复现实验（`scripts/lab/recovery_demo.py`）
-- 部署：Docker Compose（Server、MySQL、Redis、可选 Caddy HTTPS 与 RabbitMQ）
-- 文档：PRD 站点、零基础学习手册与技术文档
+- 故障恢复：消息�

@@ -5,6 +5,7 @@
 ## 开发环境
 
 - Go 版本见 `go.mod`（≥ 1.26），Node.js ≥ 20
+- Connector 需要 Python ≥ 3.12 与 [uv](https://docs.astral.sh/uv/)
 - 本地运行服务需要 MySQL；Redis 和 RabbitMQ 为可选依赖
 - 启动方式见 [README](README.md)，完整验收流程见 [部署手册](docs/backend/d01-d09.md)
 
@@ -16,6 +17,7 @@ npm test       # 运行需求站点与桌面扩展的单元测试
 gofmt -l cmd internal   # 检查 Go 格式（应无输出）
 go vet ./...
 go test ./...  # 需要 MySQL；环境变量见 .github/workflows/quality.yml
+cd connector && uv sync && uv run pytest -q   # Connector 测试
 ```
 
 ## 修改 PRD 的流程
@@ -36,6 +38,4 @@ go test ./...  # 需要 MySQL；环境变量见 .github/workflows/quality.yml
 3. `npm test` 通过
 4. 新增或修改的公开接口在 `docs/` 下有对应说明
 
-## 许可证
-
-提交代码即表示你同意以 [Apache License 2.0](LICENSE) 授权你的贡献。上游派生关系见 [NOTICE](NOTICE)。
+## �

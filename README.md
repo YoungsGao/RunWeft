@@ -7,7 +7,7 @@
 
 一个自托管的远程编程 Agent 会话服务。任务在工作机上执行，你可以从手机或浏览器发消息、查看工具输出，断线后继续读同一段会话。
 
-[作品首页](https://youngsgao.github.io/RunWeft/) · [运行服务](#启动-go-后端) · [CodeBuddy 桌面续聊](#codebuddy-桌面续聊) · [复现故障恢复](#故障恢复演示)
+[作品首页](https://youngsgao.github.io/RunWeft/) · [运行服务](#启动-go-后端) · [Connector](connector/README.md) · [CodeBuddy 桌面续聊](#codebuddy-桌面续聊) · [复现故障恢复](#故障恢复演示)
 
 ![一次真实 Codex 会话的 Timeline 回放，依次展示读文件、写入报告与最终回复](docs/demo/codex-replay.gif)
 
@@ -16,6 +16,7 @@
 | 能力 | 说明 |
 | --- | --- |
 | Go 服务端 | 用 Gin + GORM 重构上游服务端，保留客户端 API v2、设备认证、WebSocket、Timeline 与审批语义 |
+| RunWeft Connector | 仓库内置执行端（`connector/`），在本机执行任务并同步状态；支持 Codex、Claude、DSH、Pi、CodeBuddy Code 等 Runtime |
 | 断线恢复 | 回执丢失时按消息 ID 幂等重发；客户端断线后按游标补读，与持续在线端逐条一致 |
 | CodeBuddy 接入 | 手机或网页通过 ACP Runtime 新建 CodeBuddy Code 会话；桌面扩展把本机已有对话绑定到 RunWeft，在手机上接管续聊 |
 | 自托管部署 | Docker Compose 提供 Server、MySQL、Redis，可选 Caddy HTTPS 与 RabbitMQ |
@@ -33,7 +34,7 @@ flowchart LR
   DB[("MySQL")]
   Redis[("Redis")]
   subgraph Workstation["工作电脑"]
-    Connector["Connector"]
+    Connector["RunWeft Connector<br/>connector/"]
     CodeBuddy["CodeBuddy Code<br/>codebuddy --acp"]
     Desktop["CodeBuddy 桌面扩展"]
   end
@@ -54,6 +55,7 @@ flowchart LR
 cmd/agents-server        Go 服务端入口
 internal/server          HTTP/WebSocket、会话、Timeline、工作流与异步任务
 internal/devicechannel   设备连接、Redis 协调与在线观察
+connector/               RunWeft Connector：在工作电脑上执行任务的执行端
 integrations/            CodeBuddy 桌面续聊扩展
 docs/                    PRD 站点、学习手册、后端文档与演示素材
 scripts/lab              部署、验收与故障恢复实验脚本
@@ -81,20 +83,19 @@ Invoke-RestMethod http://127.0.0.1:8080/api/v2/health/ready
 
 Compose 默认启动 Redis 并为上传文件创建数据卷。原 Web 使用 `compose.web.yaml` 挂载，公开 HTTPS 使用 `compose.https.yaml`。配置、备份恢复和验收步骤见[部署手册](docs/backend/d01-d09.md)。
 
-## CodeBuddy 桌面续聊
+## 连接工作电脑（Connector）
 
-手机远程使用 CodeBuddy 有两种方式：
+Server 启动后，在要执行任务的电脑上运行本仓库内置的 [RunWeft Connector](connector/README.md)。它负责把工作电脑注册为一台设备，并在本机调用 Codex、Claude、DSH、Pi、CodeBuddy Code 等 Runtime。
 
-1. **新建会话**：从网页或手机选择工作电脑上的 CodeBuddy Runtime，Connector 用 `codebuddy --acp` 启动 CodeBuddy Code。安装、登录与配对步骤见 [CodeBuddy 远程使用指南](docs/backend/codebuddy.md)。
-2. **接管已有对话**：安装 [CodeBuddy 桌面续聊扩展](integrations/codebuddy-desktop/README.md)，把 CodeBuddy CN 桌面对话绑定到本机 RunWeft。手机可以继续这条对话，工具审批留在电脑上完成。扩展只同步所选会话的可见用户文字与已完成的助手文字，支持原生模型切换，并以 VSIX 形式离线安装。
-
-## 故障恢复演示
-
-复现 Connector 丢回执和客户端断线补读。实验运行独立的 MySQL 和 Go 测试容器。输出包括重复启动次数、补读结果和恢复耗时。
+环境要求：Python 3.12+ 与 [uv](https://docs.astral.sh/uv/)。以下示例使用 PowerShell 7：
 
 ```powershell
-python scripts/lab/recovery_demo.py --runs 3
+cd connector
+uv sync
+# 生成六位配对码，然后在网页「设备」→「＋」→「使用配对码」中输入
+uv run anywhere-cli pair http://127.0.0.1:8080 --no-start
+# 配对完成后启动（保持运行）
+uv run anywhere-cli start
 ```
 
-- [真实 Codex 执行回放](docs/demo/codex-replay.gif)
-- [自动实验的逐次结果](docs/demo/recovery-sample.j
+macOS/Linux 步骤相同。设备上线后，在网页设备页添加要使用的 Agent。完�

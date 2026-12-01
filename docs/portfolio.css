@@ -22,7 +22,7 @@ figure { margin: 0; background: #e4ebdf; padding: clamp(.65rem, 2vw, 1.6rem); bo
 figure img { display: block; width: 100%; height: auto; border-radius: .3rem; }
 figcaption { margin-top: .8rem; justify-content: space-between; gap: .5rem; font-size: .82rem; }
 #capabilities { padding: 2.6rem 0 0; }
-.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5%; margin: 2rem 0 .5rem; }
+.features { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2rem 5%; margin: 2rem 0 .5rem; }
 .features article { display: flex; flex-direction: column; }
 .features .more { margin-top: auto; padding-top: .4rem; font-size: .92rem; font-weight: 600; }
 .features code { font-size: .85em; background: #e4ebdf; padding: .1em .35em; border-radius: .25rem; }
@@ -30,4 +30,4 @@ figcaption { margin-top: .8rem; justify-content: space-between; gap: .5rem; font
 h2 { margin: 0; font-size: clamp(1.55rem, 3vw, 2.4rem); letter-spacing: -.04em; }
 .context, article p, footer p { line-height: 1.7; }
 .cases { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5%; margin: 2rem 0 1.3rem; }
-article { border-top: 2px solid #65957a; padding-top: 1rem; }
+article { border-top: 2px solid #65957a; padding-top: 1r

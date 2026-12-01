@@ -33,12 +33,9 @@
     </section>
     <section id="capabilities" aria-labelledby="features">
       <h2 id="features">可以在手机上接着做的事</h2>
-      <p class="context">服务端重构为 Go，客户端协议保持兼容；执行侧新增 CodeBuddy 接入，电脑完成的工作在手机上可见。</p>
+      <p class="context">服务端重构为 Go，客户端协议保持兼容；仓库内置执行端 Connector，电脑完成的工作在手机上可见。</p>
       <div class="features">
+        <article><h3>RunWeft Connector</h3><p>仓库内置的执行端，在本机驱动 Codex、Claude、DSH、Pi、CodeBuddy Code 等 Agent，把状态同步回 Server。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft/blob/main/connector/README.md">安装指南 ↗</a></p></article>
         <article><h3>CodeBuddy 桌面续聊</h3><p>把 CodeBuddy CN 桌面上已有的对话绑定到本机 RunWeft，手机接管后继续发消息；工具审批留在电脑上完成。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft/tree/main/integrations/codebuddy-desktop">安装扩展 ↗</a></p></article>
         <article><h3>CodeBuddy Code 会话</h3><p>从网页或手机选择工作电脑上的 CodeBuddy Runtime，Connector 以 <code>codebuddy --acp</code> 启动任务并回传输出。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/codebuddy.md">使用指南 ↗</a></p></article>
-        <article><h3>自托管部署</h3><p>Docker Compose 提供 Server、MySQL 与 Redis，可按需叠加 Caddy HTTPS 和 RabbitMQ；数据留在自己的服务器上。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft#启动-go-后端">部署步骤 ↗</a></p></article>
-      </div>
-    </section>
-    <section id="recovery" aria-labelledby="results">
-      <h2 id="results">连接中断后，会话怎
+        <article><h3>自托管部署</h3><p>Docker Compose 提供 Server、MySQL 与 Redis，可按需叠加 Caddy HTTPS
