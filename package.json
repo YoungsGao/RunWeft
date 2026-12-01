@@ -3,7 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "RunWeft project showcase and technical specification",
+  "description": "续栈 RunWeft — 自托管的远程编程 Agent 会话服务，项目首页与技术方案",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YoungsGao/RunWeft.git"
+  },
+  "homepage": "https://youngsgao.github.io/RunWeft/",
   "scripts": {
     "sync": "node scripts/sync-spec.mjs",
     "dev": "node scripts/serve.mjs",

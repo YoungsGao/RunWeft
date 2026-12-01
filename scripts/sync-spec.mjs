@@ -67,10 +67,10 @@ if (!requirements.length || new Set(requirements.map(r => r.id)).size !== requir
 
 const data = {
   title: "续栈 RunWeft · Go 会话服务",
-  version: "PRD v1.1",
-  updated: "2026-11-18",
+  version: "PRD v1.2",
+  updated: "2026-12-01",
   baseline: "98dd0e6",
-  repository: "https://github.com/YoungsGao/agents-anywhere-go",
+  repository: "https://github.com/YoungsGao/RunWeft",
   reference: "https://youngsgao.github.io/pi-audit-harness/docs/prd/index.html#requirements",
   upstream: "https://github.com/anywhere-labs/Agents-Anywhere",
   sourceSnapshot: "https://github.com/anywhere-labs/Agents-Anywhere/tree/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008",

@@ -1,6 +1,6 @@
 # 续栈 RunWeft 项目需求
 
-PRD v1.1 · 2026-11-18 · 规划稿
+PRD v1.2 · 2026-12-01 · 规划稿
 
 ## 目标与职责
 
@@ -12,6 +12,7 @@ PRD v1.1 · 2026-11-18 · 规划稿
 | Pi Python Connector | 在上游 Python Connector 框架中提供 Pi 专用接入与实验室配置，复用现有 PiProvider、ACP stdio 与设备通道。M0 记录可复用项与待补差异，M2 交付 Python 接入入口、依赖说明与集成验证。 |
 | 其他执行端 | 直接安装冻结版本，沿用原启动器、插件、凭据、设备协议和同步文件。服务端兼容问题由 Go Server 处理。 |
 | 实验室部署 | Docker Compose 运行 Server、MySQL 与所需 Redis。执行端部署在能访问 Agent 和工作目录的主机。可与 Server 同机，也可从个人工作站主动连接。 |
+| CodeBuddy 接入 | 服务端与 Connector 复用 ACP Runtime，以 `codebuddy --acp` 启动 CodeBuddy Code 会话；`integrations/codebuddy-desktop` 提供桌面扩展，把 CodeBuddy CN 已有对话绑定为本机设备，在手机上接管续聊。扩展只同步所选会话的可见用户文字与已完成的助手文字。 |
 
 ## 协议与数据
 
@@ -127,6 +128,4 @@ S14–S24 的实现和验收记录见[服务端技术文档](../backend/s14-s24.
 - [API 索引](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/docs/api/README.md)
 - [实时 API](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/docs/api/realtime.md)
 - [DSH Bridge 2.0](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/contracts/dsh-bridge/2.0/README.md)
-- [本机 Connector 记录 v2](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/contracts/local-machine/2.0/README.md)
-- [Runtime Control 2.1](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/contracts/runtime-control/2.1/README.md)
-- [上游 Python ACP 与 Pi 实现](https://github.com/anywhere-labs/Agents-Anywhere/blob/856026d/docs/runtime-protocol/acp-runtime-implementation.md)
+- [本机 Connector 记录 v2](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/contracts/local-m

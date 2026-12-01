@@ -21,18 +21,13 @@ h1 span { display: block; color: #32604e; font: italic 1.05em/1.15 Georgia, seri
 figure { margin: 0; background: #e4ebdf; padding: clamp(.65rem, 2vw, 1.6rem); border-radius: .65rem; }
 figure img { display: block; width: 100%; height: auto; border-radius: .3rem; }
 figcaption { margin-top: .8rem; justify-content: space-between; gap: .5rem; font-size: .82rem; }
-#recovery { border-block: 1px solid #bcc8ba; padding: 2.6rem 0; }
+#capabilities { padding: 2.6rem 0 0; }
+.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5%; margin: 2rem 0 .5rem; }
+.features article { display: flex; flex-direction: column; }
+.features .more { margin-top: auto; padding-top: .4rem; font-size: .92rem; font-weight: 600; }
+.features code { font-size: .85em; background: #e4ebdf; padding: .1em .35em; border-radius: .25rem; }
+#recovery { border-block: 1px solid #bcc8ba; padding: 2.6rem 0; margin-top: 2.6rem; }
 h2 { margin: 0; font-size: clamp(1.55rem, 3vw, 2.4rem); letter-spacing: -.04em; }
 .context, article p, footer p { line-height: 1.7; }
 .cases { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5%; margin: 2rem 0 1.3rem; }
 article { border-top: 2px solid #65957a; padding-top: 1rem; }
-h3 { margin: 0; font-size: 1.1rem; }
-.metric { margin: .5rem 0; font: 3.15rem/1.15 Georgia, serif; color: #235a43; }
-.metric small { font: 500 .95rem/1.3 Inter, "Microsoft YaHei", sans-serif; }
-footer { padding: 1.7rem 0; }
-footer p { font-size: .88rem; margin: .55rem 0; }
-@media (max-width: 720px) {
-  .hero, .cases { grid-template-columns: 1fr; gap: 1.6rem; }
-  .bar { min-height: 62px; }
-  nav { gap: 1rem; }
-}
