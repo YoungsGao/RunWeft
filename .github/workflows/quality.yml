@@ -55,6 +55,9 @@ jobs:
       - run: go test -race -count=1 ./...
         env:
           AA_TEST_RABBIT_RESTART_CONTAINER: ${{ job.services.rabbitmq.id }}
+      - name: Install CodeBuddy desktop dependencies
+        working-directory: integrations/codebuddy-desktop
+        run: npm ci
       - run: npm test
 
   deploy:
