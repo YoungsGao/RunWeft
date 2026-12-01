@@ -23,6 +23,7 @@ class ClaudeCapabilityContext:
     revision: int
     session_id: str | None = None
     has_active_turn: bool = False
+    desktop_owned: bool = False
 
 
 def claude_runtime_capabilities(
@@ -67,6 +68,40 @@ def claude_session_capabilities(
     session_id = context.session_id
     active = context.has_active_turn
     capabilities = provider_config.claude_capabilities()
+    if context.desktop_owned:
+        approval = CAPABILITY_SESSION_INTERACTION_APPROVAL
+        supported = {
+            CAPABILITY_SESSION_SEND_MESSAGE, CAPABILITY_CATALOG_MODEL,
+            CAPABILITY_CATALOG_EFFORT, CAPABILITY_CATALOG_PERMISSION, approval,
+        }
+        return RuntimeCapabilitySet(
+            runtime="claude",
+            revision=context.revision,
+            session_id=session_id,
+            connector_id=context.connector_id,
+            capabilities=tuple(
+                RuntimeCapability(
+                    capability_id=capability_id,
+                    scope="session",
+                    runtime="claude",
+                    session_id=session_id,
+                    connector_id=context.connector_id,
+                    supported=capability_id in supported,
+                    available=capability_id in supported and (not active or capability_id == approval),
+                    unavailable_reason=(
+                        ("turn_active" if active and capability_id != approval else None)
+                        if capability_id in supported else "managed_in_claude_desktop"
+                    ),
+                    metadata={"source": "claude.desktop"},
+                )
+                for capability_id in (
+                    CAPABILITY_SESSION_SEND_MESSAGE, CAPABILITY_SESSION_INTERRUPT,
+                    CAPABILITY_SESSION_INTERACTION_APPROVAL, CAPABILITY_CATALOG_PERMISSION,
+                    CAPABILITY_CATALOG_MODEL, CAPABILITY_CATALOG_EFFORT, CAPABILITY_RUNTIME_ATTACHMENT,
+                )
+            ),
+            metadata={"source": "claude.desktop"},
+        )
     return RuntimeCapabilitySet(
         runtime="claude",
         revision=context.revision,

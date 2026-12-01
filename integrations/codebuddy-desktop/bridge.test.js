@@ -5,6 +5,21 @@ const path = require('node:path');
 const os = require('node:os');
 const { Bridge } = require('./bridge');
 
+test('notifies once and stops reconnecting when the device credential is rejected', async () => {
+  let attempts = 0;
+  let notifications = 0;
+  const bridge = new Bridge({ connectorId: 'test' }, { id: 'session' }, {
+    credentialRejected: () => { notifications++; }
+  });
+  bridge.connect = async () => {
+    attempts++;
+    throw Object.assign(new Error('credential rejected'), { route: '/connector/auth', status: 401 });
+  };
+  await bridge.run();
+  assert.equal(attempts, 1);
+  assert.equal(notifications, 1);
+});
+
 test('binds a phone request to the original conversation and acknowledges its native reply', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'runweft-dispatch-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

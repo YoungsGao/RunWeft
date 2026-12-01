@@ -66,6 +66,7 @@ from connector.runtimes.codex.ipc import (
     thread_snapshot_from_conversation_state,
 )
 from connector.runtimes.codex.ipc import deeplink as ipc_deeplink
+from connector.runtimes.codex.ipc.projection import IPC_SOURCE
 from connector.runtimes.codex.lifecycle.runtime_lifecycle import CodexRuntimeLifecycle
 from connector.runtimes.codex.notifications import CodexNotificationProjector
 from connector.runtimes.codex.notifications.projector import notification_event
@@ -935,6 +936,19 @@ class CodexRuntime(AgentRuntime):
             external_session_id,
             limit,
         )
+
+    def can_sync_active_session_from_history(self, state: SessionState) -> bool:
+        if not state.external_session_id:
+            return False
+        thread = self._ipc_attached_thread(state.session_id, state.external_session_id)
+        if thread is not None:
+            return self.ipc is not None and not self.ipc.connected
+        cached = self._session_states.get(state.session_id)
+        if cached is not None and cached.metadata.get("source") == IPC_SOURCE:
+            # The follower retains the previous turn ID when it loses its owner.
+            # That ID alone no longer means a live feed is publishing the turn.
+            return True
+        return state.session_id not in self._active_turn_ids
 
     async def prepare_session_timeline_sync(
         self,

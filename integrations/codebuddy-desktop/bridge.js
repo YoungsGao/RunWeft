@@ -19,7 +19,9 @@ async function post(route, data, authorization, signal) {
     headers: { 'Content-Type': 'application/json', ...(authorization && { Authorization: authorization }) },
     body: JSON.stringify(data)
   });
-  if (!response.ok) throw new Error(route + ' HTTP ' + response.status);
+  if (!response.ok) {
+    throw Object.assign(new Error(route + ' HTTP ' + response.status), { route, status: response.status });
+  }
   return response.json();
 }
 
@@ -40,7 +42,14 @@ class Bridge {
   async run() {
     while (!this.abort.signal.aborted) {
       try { await this.connect(); }
-      catch (err) { if (!this.abort.signal.aborted && this.host.log) this.host.log(err.message); }
+      catch (err) {
+        if (this.abort.signal.aborted) return;
+        this.host.log?.(err.message);
+        if (err.route === '/connector/auth' && err.status === 401) {
+          this.host.credentialRejected?.();
+          return;
+        }
+      }
       if (!this.abort.signal.aborted) await delay(2500);
     }
   }

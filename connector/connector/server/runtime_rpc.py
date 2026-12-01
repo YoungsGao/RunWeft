@@ -325,25 +325,23 @@ class RuntimeRpcHandler:
                 runtime,
                 await dispatch_runtime_commands(runtime, params),
             )
-        if method == "runtime.modelCatalog":
+        if method in {"runtime.modelCatalog", "runtime.permissionCatalog"}:
             runtime = self._resolve_agent_runtime(params)
             parsed = RuntimeCatalogParams.parse(params)
-            catalog = await runtime.list_scoped_model_catalog(params["sessionId"], query=parsed.query, limit=parsed.limit) if isinstance(params.get("sessionId"), str) else await runtime.list_model_catalog(query=parsed.query, limit=parsed.limit)
-            return self._runtime_result(
-                runtime,
-                {"catalog": model_catalog_payload(catalog)},
-            )
-        if method == "runtime.permissionCatalog":
-            runtime = self._resolve_agent_runtime(params)
-            parsed = RuntimeCatalogParams.parse(params)
-            catalog = await runtime.list_permission_catalog(
-                query=parsed.query,
-                limit=parsed.limit,
-            )
-            return self._runtime_result(
-                runtime,
-                {"catalog": permission_catalog_payload(catalog)},
-            )
+            session_id, external_id = params.get("sessionId"), params.get("externalSessionId")
+            kind = "model" if method == "runtime.modelCatalog" else "permission"
+            if isinstance(session_id, str) and isinstance(external_id, str):
+                scoped = await runtime.read_session_selection_catalog(session_id, external_id, kind)
+                if scoped is not None:
+                    return self._runtime_result(runtime, {"catalog": scoped})
+            if kind == "permission":
+                permissions = await runtime.list_permission_catalog(query=parsed.query, limit=parsed.limit)
+                return self._runtime_result(runtime, {"catalog": permission_catalog_payload(permissions)})
+            if isinstance(session_id, str):
+                models = await runtime.list_scoped_model_catalog(session_id, query=parsed.query, limit=parsed.limit)
+            else:
+                models = await runtime.list_model_catalog(query=parsed.query, limit=parsed.limit)
+            return self._runtime_result(runtime, {"catalog": model_catalog_payload(models)})
         if method == "session.discover":
             runtime = self._resolve_agent_runtime(params)
             return self._runtime_result(

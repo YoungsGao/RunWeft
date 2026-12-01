@@ -288,7 +288,7 @@ def _cli_model_item(item: Mapping[str, Any]) -> RuntimeModelItem:
             {"model_id": model_id},
         ),
         description=description if isinstance(description, str) else None,
-        reasoning_items=_reasoning_items(model_id, _cli_effort_ids(item)),
+        reasoning_items=claude_reasoning_items(model_id, _cli_effort_ids(item)),
         metadata=metadata,
     )
 
@@ -320,12 +320,12 @@ def _model_item(item: dict[str, Any]) -> RuntimeModelItem:
             {"model_id": model_id},
         ),
         description=str(item["description"]),
-        reasoning_items=_reasoning_items(model_id),
+        reasoning_items=claude_reasoning_items(model_id),
         metadata=metadata,
     )
 
 
-def _reasoning_items(
+def claude_reasoning_items(
     model_id: str,
     effort_ids: Sequence[str] | None = None,
 ) -> tuple[RuntimeReasoningItem, ...]:

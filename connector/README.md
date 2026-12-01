@@ -100,6 +100,12 @@ uv run anywhere-cli start
 | 设备在线但没有目标 Agent | 在设备页刷新并添加 Runtime；确认 CLI 在 PATH 中或配置了绝对路径 |
 | 添加 CodeBuddy 后提示登录 | 在运行 Connector 的同一系统用户下打开 `codebuddy` 完成登录 |
 
+### 接管 Claude Desktop 的 Code 会话
+
+在 Windows 上，用 Claude Desktop 的 **Code** 标签页打开原会话，待首轮消息同步到 RunWeft。在 Agents Anywhere 打开同一会话，开启「接管」并发送文本。Connector 按会话 ID 将消息提交到原窗口，并从同一份本地记录同步回复。
+
+需要保持 Windows 解锁、原会话打开且输入框可用。收到焦点错误时，把原 Claude Desktop 窗口移到前台并点一下输入框。会话空闲时，可以在 Agents Anywhere 的下拉框中选择 Claude Desktop 提供的模型、推理强度和权限模式。接管后，可在会话中对同步过来的原生工具审批选择「批准」或「拒绝」。「批准」只允许本次工具调用。Connector 只有在原窗口的审批卡片与该会话记录里的工具和参数匹配时才显示可操作的卡片。权限模式变更的额外确认、其他弹窗和附件在 Claude Desktop 处理。此流程适配 Claude Desktop 1.18286.0。
+
 ## 开发与测试
 
 ```bash

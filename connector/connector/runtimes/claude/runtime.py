@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from connector.core.json_kv import JsonKeyValueStore
@@ -24,6 +25,13 @@ from connector.runtime_protocol import (
 )
 from connector.runtime_protocol.host import RuntimeHostClient
 from connector.runtimes.claude.catalogs.reader import ClaudeCatalogReader
+from connector.runtimes.claude.desktop import (
+    ClaudeDesktopBridge,
+    DesktopUnavailable,
+    find_desktop_session,
+)
+from connector.runtimes.claude.desktop_settings import DESKTOP_SOURCE, read_desktop_settings
+from connector.runtimes.claude.desktop_approvals import NOTICE_PREFIX as DESKTOP_APPROVAL_PREFIX
 from connector.runtimes.claude.domain.capabilities import (
     ClaudeCapabilityContext,
     claude_runtime_capabilities,
@@ -70,6 +78,7 @@ class ClaudeRuntime(AgentRuntime):
     _notices: ClaudeNoticeRegistry = field(init=False)
     _notifications: ClaudeNotificationProjector = field(init=False)
     _turns: ClaudeTurnController = field(init=False)
+    _desktop: ClaudeDesktopBridge = field(init=False)
 
     def __post_init__(self) -> None:
         self._session_states = RuntimeSessionStateCache(
@@ -107,6 +116,10 @@ class ClaudeRuntime(AgentRuntime):
             cursor_store=ClaudeHistoryCursorStore(self.host),
             sync_states=self._session_sync_states,
             pending_messages=self._pending_messages,
+        )
+        self._desktop = ClaudeDesktopBridge(
+            self.host, self._session_states, self._history_syncer, self._pending_messages,
+            catalog_revision=self.config.revision,
         )
         self._timeline = ClaudeMessageProjector()
         self._notices = ClaudeNoticeRegistry()
@@ -149,6 +162,7 @@ class ClaudeRuntime(AgentRuntime):
     async def stop(self) -> None:
         if self.goals is not None:
             await self.goals.close()
+        await self._desktop.stop()
         await self._turns.stop()
 
     async def apply_model_setting(self, config: RuntimeConfig) -> bool:
@@ -183,18 +197,50 @@ class ClaudeRuntime(AgentRuntime):
     ) -> RuntimePermissionCatalog:
         return await self._catalogs.list_permission_catalog(query=query, limit=limit)
 
+    async def read_session_selection_catalog(
+        self, session_id: str, external_session_id: str, kind: str,
+    ) -> dict[str, Any] | None:
+        try:
+            desktop = await asyncio.to_thread(find_desktop_session, external_session_id)
+        except DesktopUnavailable:
+            desktop = None
+        if desktop is None:
+            return None
+        await self._desktop.read_setting_choices(desktop)
+        state = await self._publish_desktop_settings(session_id, external_session_id)
+        return state.metadata["selectionCatalogs"].get(kind) if state is not None else None
+
+    async def _publish_desktop_settings(self, session_id: str, external_id: str) -> SessionState | None:
+        state = await self.get_session_state(session_id, external_id)
+        if state is None or state.metadata.get("source") != DESKTOP_SOURCE:
+            return None
+        await self.host.session_state_update(
+            session_id=session_id, runtime="claude", external_session_id=external_id,
+            status=state.status, selections=state.selections, error=state.error,
+            status_reason=state.status_reason, metadata=state.metadata,
+        )
+        return state
+
     async def get_session_state(
         self,
         session_id: str,
         external_session_id: str | None = None,
     ) -> SessionState | None:
         state = self._session_states.get(session_id)
+        if state is None and external_session_id is not None:
+            state = self._session_states.get_by_external_session_id(external_session_id)
+        native_id = external_session_id or (state.external_session_id if state else None)
+        settings = (await asyncio.to_thread(read_desktop_settings)).get(native_id) if native_id else None
+        if settings is not None:
+            selections, catalogs = settings.state_fields(self.config.revision, self._desktop.choices(native_id))
+            base = state or SessionState(session_id, native_id, "claude", "idle")
+            return replace(
+                base, session_id=session_id, selections=selections,
+                metadata={**base.metadata, "source": DESKTOP_SOURCE, "selectionCatalogs": catalogs,
+                          "desktopSelectionEditable": True},
+            )
         if state is not None:
             return state
-        if external_session_id is not None:
-            state = self._session_states.get_by_external_session_id(external_session_id)
-            if state is not None:
-                return state
         return await self._session_reader.get_session_state(
             session_id,
             external_session_id,
@@ -205,8 +251,14 @@ class ClaudeRuntime(AgentRuntime):
         session_id: str,
         external_session_id: str | None = None,
     ) -> tuple[SessionNotice, ...]:
-        _ = external_session_id
-        return self._notices.current_for_session(session_id)
+        notices = self._notices.current_for_session(session_id)
+        try:
+            desktop = await asyncio.to_thread(find_desktop_session, external_session_id)
+        except DesktopUnavailable:
+            return notices
+        if desktop is not None:
+            return (*notices, *self._desktop.approvals.observe(desktop, session_id))
+        return notices
 
     async def get_session_capabilities(
         self,
@@ -224,12 +276,18 @@ class ClaudeRuntime(AgentRuntime):
             state = self._session_states.get_by_external_session_id(
                 external_session_id
             )
+        try:
+            desktop = await asyncio.to_thread(find_desktop_session, external_session_id)
+            desktop_owned = desktop is not None
+        except DesktopUnavailable:
+            desktop_owned = True
         return claude_session_capabilities(
             ClaudeCapabilityContext(
                 connector_id=self.host.connector_id,
                 revision=self.config.revision,
                 session_id=session_id,
                 has_active_turn=claude_state_has_active_execution(state),
+                desktop_owned=desktop_owned,
             )
         )
 
@@ -246,6 +304,7 @@ class ClaudeRuntime(AgentRuntime):
                     revision=self.config.revision,
                     session_id=state.session_id,
                     has_active_turn=claude_state_has_active_execution(state),
+                    desktop_owned=state.metadata.get("source") == DESKTOP_SOURCE,
                 )
             )
         )
@@ -328,6 +387,23 @@ class ClaudeRuntime(AgentRuntime):
         client_message_id: str | None = None,
         cwd: str | None = None,
     ) -> RuntimeOperationResult:
+        try:
+            desktop = await asyncio.to_thread(find_desktop_session, external_session_id)
+        except DesktopUnavailable as exc:
+            return RuntimeOperationResult(ok=False, code="claude_desktop_unavailable", message=str(exc))
+        if desktop is not None:
+            if attachments:
+                return RuntimeOperationResult(
+                    ok=False, code="claude_desktop_text_only",
+                    message="Attach files in the original Claude Desktop window.",
+                )
+            sdk_session = self._session_store.get(session_id, external_session_id)
+            if sdk_session is not None and sdk_session.active_turn_id is not None:
+                return RuntimeOperationResult(
+                    ok=False, code="claude_turn_already_running",
+                    message="A previous Claude SDK turn is still running. Wait for it to finish.",
+                )
+            return await self._desktop.start_turn(desktop, session_id, content, client_message_id)
         return await self._turns.start_turn(
             session_id=session_id,
             external_session_id=external_session_id,
@@ -344,6 +420,18 @@ class ClaudeRuntime(AgentRuntime):
         external_session_id: str | None,
         selections: Mapping[str, str | None],
     ) -> RuntimeOperationResult:
+        try:
+            desktop = await asyncio.to_thread(find_desktop_session, external_session_id)
+        except DesktopUnavailable:
+            return RuntimeOperationResult(
+                ok=False, code="claude_desktop_unavailable",
+                message="Claude Desktop session identity could not be verified.",
+            )
+        if desktop is not None:
+            result = await self._desktop.update_selections(desktop, selections)
+            if result.ok:
+                await self._publish_desktop_settings(session_id, desktop.external_id)
+            return result
         return await self._turns.update_session_selections(
             session_id=session_id,
             external_session_id=external_session_id,
@@ -380,6 +468,8 @@ class ClaudeRuntime(AgentRuntime):
         action_id: str,
         input_data: Mapping[str, Any] | None = None,
     ) -> RuntimeOperationResult:
+        if notice_id.startswith(DESKTOP_APPROVAL_PREFIX):
+            return await self._desktop.approvals.respond(session_id, notice_id, action_id)
         return await self._turns.respond_interaction(
             session_id=session_id,
             notice_id=notice_id,

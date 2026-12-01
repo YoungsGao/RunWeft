@@ -4,7 +4,7 @@ import hashlib
 import json
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import astuple, dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -20,6 +20,7 @@ from connector.runtime_protocol import (
     timeline_content_hash,
 )
 from connector.runtime_protocol.host import RuntimeHostClient
+from connector.runtimes.claude.desktop_settings import DesktopSettings, read_desktop_settings
 from connector.runtimes.claude.domain.pending_messages import (
     ClaudeClientMessageBinding,
     ClaudeHistoryUserMessage,
@@ -162,6 +163,7 @@ class ClaudeSessionReader:
             logger.exception("Claude history session list failed")
             return ()
 
+        desktop_settings = await asyncer.asyncify(read_desktop_settings)()
         metas: list[SessionMeta] = []
         for sdk_session in sdk_sessions:
             external_session_id = _string_attr(sdk_session, "session_id", "sessionId")
@@ -172,6 +174,7 @@ class ClaudeSessionReader:
                     sdk_session,
                     external_session_id=external_session_id,
                     force=force,
+                    desktop_settings=desktop_settings.get(external_session_id),
                 )
             )
         return tuple(metas)
@@ -182,6 +185,7 @@ class ClaudeSessionReader:
         *,
         external_session_id: str,
         force: bool,
+        desktop_settings: DesktopSettings | None = None,
     ) -> SessionMeta:
         session_id = stable_session_id(
             getattr(self.host, "session_namespace", self.host.connector_id),
@@ -194,6 +198,9 @@ class ClaudeSessionReader:
             or _int_attr(sdk_session, "created_at")
         )
         sync_marker = _sync_marker(sdk_session)
+        if desktop_settings is not None:
+            # Changing a desktop setting may leave the SDK history file untouched.
+            sync_marker = json.dumps((sync_marker, astuple(desktop_settings)), ensure_ascii=False)
         sync_key = _session_sync_key(external_session_id)
         previous_sync = await self.host.sync_state_read(sync_key)
         previous_marker = (

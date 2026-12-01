@@ -3537,13 +3537,17 @@ def test_failed_session_does_not_repeat_successful_recovery_but_changes_still_sy
     asyncio.run(run())
 
 
-def test_active_recovery_does_not_commit_a_deferred_timeline_replacement():
+@pytest.mark.parametrize("recovering", [False, True], ids=["history-fallback", "reconnect"])
+def test_active_history_does_not_commit_a_deferred_timeline_replacement(recovering):
     from unittest.mock import AsyncMock
 
     async def run():
         commit = AsyncMock()
         class Runtime(FakeAgentRuntime):
             active = True
+
+            def can_sync_active_session_from_history(self, state):
+                return not recovering
 
             async def list_sessions(self, **kwargs):
                 return (SessionMeta(session_id="session", external_session_id="external", runtime="codex",
@@ -3563,7 +3567,7 @@ def test_active_recovery_does_not_commit_a_deferred_timeline_replacement():
             host=RecordingRuntimeHost(), preferences_reader=dict,
             send_notification=unused_notification_sender, ingest_notifications=ingest)
         await runner.sync_existing_session(runtime, SessionMeta(session_id="session", external_session_id="external",
-            runtime="codex", metadata={"sync": {"changed": True, "requires_timeline_sync": True}}), recovering=True)
+            runtime="codex", metadata={"sync": {"changed": True, "requires_timeline_sync": True}}), recovering=recovering)
         commit.assert_not_awaited()
         notices = ingest.call_args.args[0]
         assert next(n for n in notices if n["method"] == "timeline.sync")["params"]["complete"] is False

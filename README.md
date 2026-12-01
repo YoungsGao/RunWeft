@@ -5,11 +5,22 @@
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](go.mod)
 [![文档站](https://img.shields.io/badge/文档站-在线-blue)](https://youngsgao.github.io/RunWeft/)
 
-一个自托管的远程编程 Agent 会话服务。任务在工作机上执行，你可以从手机或浏览器发消息、查看工具输出，断线后继续读同一段会话。
+在电脑上的 Claude Desktop 或 CodeBuddy CN 开始编程，离开工位后，从手机或浏览器继续**同一段对话**。续栈 RunWeft 提供自托管 Go 服务端和桌面会话接管能力，任务在原工作机上执行。
 
 [作品首页](https://youngsgao.github.io/RunWeft/) · [运行服务](#启动-go-后端) · [Connector](connector/README.md) · [CodeBuddy 桌面续聊](#codebuddy-桌面续聊) · [复现故障恢复](#故障恢复演示)
 
 ![一次真实 Codex 会话的 Timeline 回放，依次展示读文件、写入报告与最终回复](docs/demo/codex-replay.gif)
+
+## 我在 RunWeft 中实现了什么
+
+RunWeft 沿用 Agents Anywhere 的客户端协议，复用上游手机 App 和可选 Web 工作台。我的工作集中在 Go 服务端、派生 Connector 的会话同步，以及两个桌面应用的接管。下面是可以直接核对的实现与结果。[上游来源与许可](NOTICE)
+
+| 工作 | 实现与验证 |
+| --- | --- |
+| **重写 Go 服务端并验证断线恢复** | 将设备派发回执与消息 ID 关联，按游标补读持久化的 Timeline。在单实例 MySQL 受控实验中，3 次丢回执均只启动一次任务，3 次断线补读均与在线端一致。[逐次样本](docs/demo/recovery-sample.json) |
+| **接管 Claude Desktop 原有 Code 会话** | Windows Connector 核对原窗口与会话记录，将远端消息送回原对话，并同步模型、推理强度与权限模式。已在本机用两次真实写文件请求验证「批准本次」与「拒绝」。[使用说明](connector/README.md#接管-claude-desktop-的-code-会话) · [审批实现](connector/connector/runtimes/claude/desktop_approvals.py) |
+| **开发 CodeBuddy CN 桌面扩展** | 将选中的桌面对话绑定到设备，同步文字、思考过程和工具调用。设备凭据失效时可以给原设备重新配对，保留会话。桌面模型切换需要安装配套的本机补丁。[扩展与安装说明](integrations/codebuddy-desktop/README.md) |
+| **修复 Codex 运行中停止更新的问题** | 桌面实时连接中断后，允许 Connector 从已有会话历史补读运行中的消息。回归测试覆盖实时连接和历史补读之间的切换。[运行时实现](connector/connector/runtimes/codex/runtime.py) · [测试](connector/tests/test_codex_runtime.py) |
 
 ## 能力概览
 
@@ -37,6 +48,7 @@ flowchart LR
     Connector["RunWeft Connector<br/>connector/"]
     CodeBuddy["CodeBuddy Code<br/>codebuddy --acp"]
     Desktop["CodeBuddy 桌面扩展"]
+    Claude["Claude Desktop · Code 会话"]
   end
   Phone -->|"HTTPS / WSS"| Server
   Web -->|"HTTPS / WSS"| Server
@@ -45,6 +57,7 @@ flowchart LR
   Server <-->|"设备通道"| Connector
   Server <-->|"设备通道"| Desktop
   Connector --> CodeBuddy
+  Connector <-->|"Windows 原窗口与会话记录"| Claude
 ```
 
 消息路径：接入端提交消息 → Go Server 校验权限并写入回执 → 派发到工作电脑上的 Connector 或桌面扩展 → Runtime 执行并回传事件 → Server 持久化到 MySQL 并推送实时更新。断线恢复演示的时序图见[技术文档](docs/backend/recovery-demo.md)。

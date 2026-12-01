@@ -108,6 +108,12 @@ class AgentRuntime(ABC):
     async def list_scoped_model_catalog(self, session_id: str, query: str | None = None, limit: int = 100) -> RuntimeModelCatalog:
         return await self.list_model_catalog(query=query, limit=limit)
 
+    async def read_session_selection_catalog(
+        self, session_id: str, external_session_id: str, kind: str,
+    ) -> dict[str, Any] | None:
+        """Read a catalog owned by the session's native UI, when supported."""
+        return None
+
     async def list_permission_catalog(
         self,
         query: str | None = None,
@@ -155,6 +161,10 @@ class AgentRuntime(ABC):
         updates. Return False to let the connector publish get_session_snapshot().
         """
         _ = session_id, external_session_id
+        return False
+
+    def can_sync_active_session_from_history(self, state: SessionState) -> bool:
+        """Whether the scanner can supplement an active session without a live feed."""
         return False
 
     async def prepare_session_timeline_sync(

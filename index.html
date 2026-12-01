@@ -23,7 +23,7 @@
       <div>
         <p class="kind">自托管 · Go 会话服务</p>
         <h1 id="title">续栈<span lang="en">RunWeft</span></h1>
-        <p class="lead">在工作机上运行编程 Agent，<br>在手机上接着看它的输出。</p>
+        <p class="lead">在电脑上开始编程，<br>在手机上接管同一段会话。</p>
         <div class="actions"><a class="button" href="#recovery">看恢复实验 ↓</a><a href="https://github.com/YoungsGao/RunWeft#启动-go-后端">本地部署 ↗</a></div>
       </div>
       <figure>
@@ -32,12 +32,12 @@
       </figure>
     </section>
     <section id="capabilities" aria-labelledby="features">
-      <h2 id="features">可以在手机上接着做的事</h2>
-      <p class="context">服务端重构为 Go，客户端协议保持兼容；仓库内置执行端 Connector，电脑完成的工作在手机上可见。</p>
+      <h2 id="features">我在 RunWeft 中实现了什么</h2>
+      <p class="context">我沿用 Agents Anywhere 的客户端协议，用 Go 重写服务端，并为工作机上的 Claude Desktop 和 CodeBuddy CN 接入已有对话。</p>
       <div class="features">
-        <article><h3>RunWeft Connector</h3><p>仓库内置的执行端，在本机驱动 Codex、Claude、DSH、Pi、CodeBuddy Code 等 Agent，把状态同步回 Server。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft/blob/main/connector/README.md">安装指南 ↗</a></p></article>
+        <article><h3>Claude Desktop 原会话接管</h3><p>在 Windows 上把远端消息送回原 Code 会话，从网页修改模型、响应工具审批。通过两次真实写文件请求验证了单次批准和拒绝。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft/blob/main/connector/README.md#接管-claude-desktop-的-code-会话">接管与审批 ↗</a></p></article>
         <article><h3>CodeBuddy 桌面续聊</h3><p>把 CodeBuddy CN 桌面上已有的对话绑定到本机 RunWeft，手机接管后继续发消息；同步文字、思考与工具调用，审批留在电脑上完成。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft/tree/main/integrations/codebuddy-desktop">安装扩展 ↗</a></p></article>
-        <article><h3>CodeBuddy Code 会话</h3><p>从网页或手机选择工作电脑上的 CodeBuddy Runtime，Connector 以 <code>codebuddy --acp</code> 启动任务并回传输出。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/codebuddy.md">使用指南 ↗</a></p></article>
+        <article><h3>Codex 运行中的历史补读</h3><p>Codex 仍在运行时，如果桌面实时连接中断，Connector 可以从本机会话记录补齐输出，让远端读者继续跟进任务。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft/blob/main/connector/tests/test_codex_runtime.py">查看回归测试 ↗</a></p></article>
         <article><h3>自托管部署</h3><p>Docker Compose 提供 Server、MySQL 与 Redis，可按需叠加 Caddy HTTPS 和 RabbitMQ；数据留在自己的服务器上。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft#启动-go-后端">部署步骤 ↗</a></p></article>
       </div>
     </section>
@@ -51,6 +51,6 @@
       <div class="links"><a href="./docs/demo/recovery-sample.json">查看逐次样本 ↗</a><a href="https://github.com/YoungsGao/RunWeft#故障恢复演示">复现实验 ↗</a></div>
     </section>
   </main>
-  <footer><b>RunWeft · 续栈</b><p>本项目实现 Go 服务端、恢复实验与 CodeBuddy 桌面扩展。手机端、可选 Web 工作台及 Connector 派生自 <a href="https://github.com/anywhere-labs/Agents-Anywhere/tree/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008">Agents Anywhere</a>（Apache 2.0）。</p></footer>
+  <footer><b>RunWeft · 续栈</b><p>手机 App 和可选 Web 工作台复用上游版本。工作机 Connector 基于 <a href="https://github.com/anywhere-labs/Agents-Anywhere/tree/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008">Agents Anywhere</a> 扩展。<a href="https://github.com/YoungsGao/RunWeft/blob/main/NOTICE">来源与许可</a></p></footer>
 </body>
 </html>

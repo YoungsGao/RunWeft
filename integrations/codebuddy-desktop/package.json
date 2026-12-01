@@ -3,7 +3,7 @@
   "displayName": "RunWeft · CodeBuddy 桌面续聊",
   "description": "将当前 CodeBuddy CN 桌面对话绑定到本机 RunWeft 服务。",
   "publisher": "runweft",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "engines": {
     "vscode": "^1.106.0"
   },
@@ -19,6 +19,10 @@
   },
   "contributes": {
     "commands": [
+      {
+        "command": "runweft.repair",
+        "title": "RunWeft: 重新配对原设备"
+      },
       {
         "command": "runweft.connect",
         "title": "RunWeft: 连接当前 CodeBuddy 对话"

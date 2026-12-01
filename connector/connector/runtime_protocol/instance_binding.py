@@ -541,6 +541,14 @@ class RuntimeInstance(AgentRuntime):
         catalog = await self.native_runtime.list_scoped_model_catalog(session_id, query=query, limit=limit)
         return replace(catalog, runtime=self.instance.runtime_type, runtime_id=self.instance.runtime_id)
 
+    async def read_session_selection_catalog(
+        self, session_id: str, external_session_id: str, kind: str,
+    ) -> dict[str, Any] | None:
+        catalog = await self.native_runtime.read_session_selection_catalog(session_id, external_session_id, kind)
+        if catalog is None:
+            return None
+        return {**catalog, "runtime": self.instance.runtime_type, "runtimeId": self.instance.runtime_id}
+
     async def execute_workflow(self, request: RuntimeWorkflowRequest) -> RuntimeWorkflowResult:
         return await self.native_runtime.execute_workflow(request)
 
@@ -693,6 +701,9 @@ class RuntimeInstance(AgentRuntime):
             session_id=session_id,
             external_session_id=external_session_id,
         )
+
+    def can_sync_active_session_from_history(self, state: SessionState) -> bool:
+        return self.native_runtime.can_sync_active_session_from_history(state)
 
     async def prepare_session_timeline_sync(
         self,

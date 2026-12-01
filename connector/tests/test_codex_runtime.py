@@ -59,6 +59,7 @@ from connector.runtime_protocol import (
     RuntimeUnsupportedError,
     SessionNotice,
     SessionSourceObservation,
+    SessionState,
     SystemTimelineItem,
     TimelineSource,
     ToolTimelineItem,
@@ -144,6 +145,31 @@ from connector.runtimes.codex.timeline.projection import (
 from connector.runtimes.codex.timeline.typed_events import (
     timeline_projection_from_thread_item,
 )
+
+
+def test_active_history_fallback_starts_when_ipc_owner_is_lost() -> None:
+    async def run() -> None:
+        runtime = CodexRuntime(config=_config(), host=FakeHost(), client=FakeCodexClient())
+        state = SessionState(
+            session_id="session",
+            external_session_id="thread",
+            runtime="codex",
+            status="running",
+        )
+
+        assert runtime.can_sync_active_session_from_history(state)
+        runtime._active_turn_ids["session"] = "turn"
+        assert not runtime.can_sync_active_session_from_history(state)
+
+        await runtime._session_states.update(
+            session_id="session",
+            external_session_id="thread",
+            status="running",
+            metadata={"source": "codex.ipc", "attachment": "none", "turn_id": "turn"},
+        )
+        assert runtime.can_sync_active_session_from_history(state)
+
+    asyncio.run(run())
 
 
 def test_codex_timeline_item_maps_native_type_to_platform_parent_type() -> None:
@@ -3768,7 +3794,7 @@ async def _test_codex_runtime_materializes_attachments_for_turn_start() -> None:
     attachment = params["attachments"][0]
     assert attachment["name"] == "note.txt"
     assert attachment["mediaType"] == "text/plain"
-    assert attachment["path"].endswith("/sess_1/file_1-note.txt")
+    assert Path(attachment["path"]).parts[-2:] == ("sess_1", "file_1-note.txt")
     assert attachment["byteSize"] == 5
 
 

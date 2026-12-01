@@ -288,6 +288,40 @@ func TestMySQLSessionTimelineRecovery(t *testing.T) {
 	b.json("DELETE", projectURL, owner, nil).expect(t, 200, nil)
 }
 
+func TestMySQLDesktopSessionSelectionCatalogs(t *testing.T) {
+	a := newTestApp(t, false)
+	owner := a.signup(t, "desktop-catalog-owner@example.org").AccessToken
+	dev := a.enroll(t, owner)
+	ws, _, err := a.dial("/connector/ws", "", dev.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.Close() })
+	input := sessionInput("desktop-catalog", "claude", "claude", "/lab/desktop")
+	a.ingest(t, dev, inputNotice("session.meta.upsert", input))
+	input["status"] = "idle"
+	input["selections"] = map[string]string{"model": "desktop-model", "permission": "desktop-permission"}
+	input["metadata"] = map[string]any{"source": "claude.desktop", "selectionCatalogs": map[string]any{
+		"model":      map[string]any{"models": []map[string]string{{"selectionId": "desktop-model"}}},
+		"permission": map[string]any{"permissions": []map[string]string{{"selectionId": "desktop-permission"}}},
+	}}
+	a.ingest(t, dev, inputNotice("session.state.updated", input))
+	a.ingest(t, dev, inputNotice("runtime.catalog.updated", map[string]any{
+		"runtime": "claude", "runtimeId": "claude", "catalogType": "model",
+		"catalog": map[string]any{"models": []map[string]string{{"selectionId": "cli-model"}}},
+	}))
+	for _, kind := range []string{"model", "permission"} {
+		var reply struct {
+			Catalog map[string]any
+		}
+		a.json("GET", "/sessions/desktop-catalog/runtime/catalogs/"+kind, owner, nil).expect(t, 200, &reply)
+		items, _ := reply.Catalog[kind+"s"].([]any)
+		if len(items) != 1 || objectValue(items[0])["selectionId"] != "desktop-"+kind || reply.Catalog["runtimeId"] != "claude" {
+			t.Fatalf("%s catalog does not match the desktop selection: %v", kind, reply.Catalog)
+		}
+	}
+}
+
 func TestMySQLRuntimeManagementAndApproval(t *testing.T) {
 	a := newTestApp(t, false)
 	owner := a.signup(t, "runtime-owner@example.org").AccessToken
@@ -299,6 +333,8 @@ func TestMySQLRuntimeManagementAndApproval(t *testing.T) {
 	t.Cleanup(func() { deviceWS.Close() })
 	var dispatched atomic.Int32
 	var expired atomic.Bool
+	var runtimeStateOverride atomic.Value
+	runtimeStateOverride.Store("waiting_approval")
 	savedAnswer := make(chan map[string]any, 1)
 	go func() {
 		for {
@@ -337,7 +373,7 @@ func TestMySQLRuntimeManagementAndApproval(t *testing.T) {
 			case "session.capabilities", "runtime.capabilities":
 				result["capabilitySet"] = capability
 			case "session.state":
-				result["state"] = map[string]any{"status": "waiting_approval", "selections": map[string]string{"model": "chosen"}}
+				result["state"] = map[string]any{"status": runtimeStateOverride.Load(), "selections": map[string]string{"model": "chosen"}}
 			case "session.notices":
 				expiry := nowISO()
 				if !expired.Load() {
@@ -411,12 +447,31 @@ func TestMySQLRuntimeManagementAndApproval(t *testing.T) {
 	checkCapabilities(path+"/capabilities", "capabilitySet")
 
 	a.ingest(t, dev, inputNotice("session.meta.upsert", sessionInput("ss-live", "codex", runtime.RuntimeID, "/lab/live")))
+	scanned := sessionInput("ss-live-scanner", "codex", runtime.RuntimeID, "/lab/live")
+	scanned["externalSessionId"] = "native-ss-live"
+	scanned["status"] = "running"
+	a.ingest(t, dev, inputNotice("session.state.updated", scanned))
+	var liveRow session
+	if err := a.db.Where("id = ?", "ss-live").Take(&liveRow).Error; err != nil {
+		t.Fatal(err)
+	}
+	if state := a.currentLive(liveRow).state; state["sessionId"] != "ss-live" || state["status"] != "running" {
+		t.Fatalf("scanner state did not update the existing session: %v", state)
+	}
 	const session = "/sessions/ss-live"
 	checkCapabilities(session+"/snapshot", "runtimeCapabilities")
 	responseURL := session + "/runtime/notices/approval/respond"
 	a.json("POST", responseURL, owner, map[string]string{"actionId": "approve"}).expect(t, 409, nil)
 	a.json("POST", session+"/takeover", owner, nil).expect(t, 200, nil)
 	a.json("GET", session+"/runtime/state", owner, nil).expect(t, 200, nil)
+	for _, status := range []string{"blocked", "disconnected", "running", "waiting_approval"} {
+		runtimeStateOverride.Store(status)
+		var view struct{ State struct{ Status string } }
+		a.json("GET", session+"/runtime/state", owner, nil).expect(t, 200, &view)
+		if view.State.Status != status {
+			t.Fatalf("runtime status: got %q, want %q", view.State.Status, status)
+		}
+	}
 	a.json("GET", session+"/runtime/notices", owner, nil).expect(t, 200, nil)
 	a.json("GET", session+"/runtime/commands", owner, nil).expect(t, 200, nil)
 	a.json("PATCH", session+"/runtime/selections", owner, map[string]any{"selections": map[string]string{"model": "new"}}).expect(t, 200, nil)

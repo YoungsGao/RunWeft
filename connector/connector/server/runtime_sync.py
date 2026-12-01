@@ -376,7 +376,7 @@ class RuntimeSyncRunner:
             session.external_session_id,
         )
         active = state is not None and state.status in ACTIVE_SESSION_SYNC_SKIP_STATUSES
-        if active and not recovering:
+        if active and not recovering and not runtime.can_sync_active_session_from_history(state):
             active_update = (session, state)
             if (
                 self._last_active_session_updates.get(session.session_id)
@@ -416,7 +416,7 @@ class RuntimeSyncRunner:
             return None
         try:
             completed = await self._sync_session_timeline(
-                runtime, session, state, active=active, recovering=recovering
+                runtime, session, state, active=active
             )
         except Exception as exc:
             if not _permanently_rejected(exc):
@@ -434,7 +434,6 @@ class RuntimeSyncRunner:
         state: SessionState | None,
         *,
         active: bool,
-        recovering: bool,
     ) -> bool:
         logger.info(
             "existing session timeline sync started runtime={} session_id={} external_session_id={}",
@@ -471,8 +470,11 @@ class RuntimeSyncRunner:
                 snapshot.complete,
                 read_elapsed_ms,
             )
-        deferred_replacement = recovering and active and snapshot is not None and snapshot.complete
-        if recovering and active and snapshot is not None:
+        # An active history read may start before an event gets published by a
+        # live producer. Merge it without deleting items or acknowledging a
+        # replacement until the turn has settled.
+        deferred_replacement = active and snapshot is not None and snapshot.complete
+        if deferred_replacement:
             snapshot = replace(snapshot, complete=False)
         notices = await runtime.get_session_notices(
             session.session_id,

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"sort"
 	"sync"
 	"time"
@@ -118,10 +119,34 @@ func (p liveParts) noticeList() []map[string]any {
 }
 
 func (p liveParts) catalogViews() map[string]any {
-	if p.catalogs == nil {
-		return map[string]any{}
+	catalogs := make(map[string]any, len(p.catalogs)+2)
+	maps.Copy(catalogs, p.catalogs)
+	for _, kind := range []string{"model", "permission"} {
+		if catalog := selectionCatalog(p.state, kind); catalog != nil {
+			catalogs[kind] = catalog
+		}
 	}
-	return p.catalogs
+	return catalogs
+}
+
+func selectionCatalog(state map[string]any, kind string) map[string]any {
+	metadata := objectValue(state["metadata"])
+	if jsonText(state["runtime"]) != "claude" || jsonText(metadata["source"]) != "claude.desktop" {
+		return nil
+	}
+	catalog := objectValue(objectValue(metadata["selectionCatalogs"])[kind])
+	itemsKey := "models"
+	if kind == "permission" {
+		itemsKey = "permissions"
+	}
+	items, ok := catalog[itemsKey].([]any)
+	if !ok || len(items) == 0 || len(items) > 200 {
+		return nil
+	}
+	catalog = maps.Clone(catalog)
+	catalog["runtime"] = state["runtime"]
+	catalog["runtimeId"] = state["runtimeId"]
+	return catalog
 }
 
 func rpcFailure(c *gin.Context, err error, method string) {
@@ -225,13 +250,14 @@ func (s *Server) storeState(row session, peer *devicechannel.Peer, raw map[strin
 		"error": objectValue(raw["error"]), "selections": nonNilObject(raw["selections"]), "metadata": nonNilObject(raw["metadata"]),
 	}
 	switch state["status"] {
-	case "idle", "waiting", "pending", "running", "stopping", "waiting_approval", "error":
+	case "idle", "waiting", "pending", "running", "stopping", "waiting_approval", "blocked", "error", "disconnected":
 	case nil:
 		state["status"] = "idle"
 	default:
 		return false
 	}
 	payloadChanged := false
+	catalogUpdates := make(map[string]any, 2)
 	changed := s.updateLive(row, peer, func(p *liveParts) bool {
 		sourceRevision := max(valueNumber(raw["revision"]), valueNumber(raw["updatedSeq"]))
 		if sourceRevision > 0 && sourceRevision < p.sourceStateRevision {
@@ -254,12 +280,25 @@ func (s *Server) storeState(row session, peer *devicechannel.Peer, raw map[strin
 		}
 		p.stateRevision = max(row.Sequence, p.stateRevision+1)
 		state["createdAt"], state["updatedAt"], state["updatedSeq"] = iso(row.CreatedAt), nowISO(), p.stateRevision
+		for _, kind := range []string{"model", "permission"} {
+			previous, next := selectionCatalog(p.state, kind), selectionCatalog(state, kind)
+			if !reflect.DeepEqual(previous, next) {
+				if next != nil {
+					catalogUpdates[kind] = next
+				} else if fallback := p.catalogs[kind]; fallback != nil {
+					catalogUpdates[kind] = fallback
+				}
+			}
+		}
 		p.state = state
 		payloadChanged = true
 		return true
 	})
 	if changed && payloadChanged {
 		s.streams.liveChanged(row, "runtime.state.updated", gin.H{"state": state})
+		for kind, catalog := range catalogUpdates {
+			s.streams.liveChanged(row, "runtime.catalog.updated", gin.H{"catalogType": kind, "catalog": catalog})
+		}
 		if state["status"] == "idle" {
 			s.wakeQueue(row.ID)
 		}
@@ -604,8 +643,22 @@ func (s *Server) sessionCatalog(method, field string) gin.HandlerFunc {
 		if !ok {
 			return
 		}
+		var fallback map[string]any
+		if method == "runtime.modelCatalog" || method == "runtime.permissionCatalog" {
+			kind := "model"
+			if method == "runtime.permissionCatalog" {
+				kind = "permission"
+			}
+			state := s.currentLive(row).state
+			fallback = selectionCatalog(state, kind)
+			if fallback != nil && objectValue(state["metadata"])["desktopSelectionEditable"] != true {
+				c.JSON(200, gin.H{field: fallback, "serverTime": nowISO()})
+				return
+			}
+		}
 		peer := s.hub.OnlinePeer(row.ConnectorID)
-		params := map[string]any{"runtime": row.RuntimeType, "runtimeId": row.RuntimeID, "sessionId": row.ID, "limit": 200}
+		params := sessionParams(row)
+		params["limit"] = 200
 		if method == "session.commands" {
 			limit, ok := intParam(c, "limit", 100, 1, 1000)
 			if !ok {
@@ -622,6 +675,10 @@ func (s *Server) sessionCatalog(method, field string) gin.HandlerFunc {
 		}
 		result, err := s.sessionRPC(c.Request.Context(), row, peer, method, params)
 		if err != nil {
+			if fallback != nil {
+				c.JSON(200, gin.H{field: fallback, "serverTime": nowISO()})
+				return
+			}
 			rpcFailure(c, err, field)
 			return
 		}
@@ -751,6 +808,12 @@ func (s *Server) ingestLive(ctx context.Context, connector string, item notifica
 		if state == nil {
 			state = data
 		}
+		// History discovery can use a different platform ID for a session first
+		// created remotely. resolveSession already matched that alias by device,
+		// runtime instance and native ID. Validate every other field as usual.
+		if id.SessionID != row.ID && jsonText(state["sessionId"]) == id.SessionID {
+			state["sessionId"] = row.ID
+		}
 		if !s.storeState(row, peer, state) {
 			return rejected(item.Method, "invalid_runtime_state", "runtime state does not match the session")
 		}
@@ -822,15 +885,19 @@ func (s *Server) ingestLive(ctx context.Context, connector string, item notifica
 func (s *Server) storeCatalog(row session, peer *devicechannel.Peer, data map[string]any) {
 	typ := jsonText(data["catalogType"])
 	if (typ == "model" || typ == "permission") && objectValue(data["catalog"]) != nil {
-		s.updateLive(row, peer, func(p *liveParts) bool {
+		var overridden bool
+		changed := s.updateLive(row, peer, func(p *liveParts) bool {
 			p.catalogs = maps.Clone(p.catalogs)
 			if p.catalogs == nil {
 				p.catalogs = map[string]any{}
 			}
 			p.catalogs[typ] = data["catalog"]
+			overridden = selectionCatalog(p.state, typ) != nil
 			return true
 		})
-		s.streams.liveChanged(row, "runtime.catalog.updated", gin.H{"catalogType": typ, "catalog": data["catalog"]})
+		if changed && !overridden {
+			s.streams.liveChanged(row, "runtime.catalog.updated", gin.H{"catalogType": typ, "catalog": data["catalog"]})
+		}
 	}
 }
 
