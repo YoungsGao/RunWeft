@@ -2,7 +2,13 @@
 
 本项目的主要变更记录在此文件中。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## 未发布
+## 0.2.0 – 2026-12-02
+
+### 发布与部署
+
+- Linux amd64、arm64 发布包附预构建镜像和安装脚本。Windows x64 发布包附原生 Go 服务、Web 工作台和 Caddy。
+- Connector 打包时包含依赖锁、Windows uv 和安装配对脚本，CodeBuddy 桌面扩展提供 VSIX。
+- CodeBuddy 扩展支持配置公网 HTTPS 服务地址。设备凭据和原会话绑定按服务器保存。
 
 ### Claude Desktop 与 Codex 会话接管
 

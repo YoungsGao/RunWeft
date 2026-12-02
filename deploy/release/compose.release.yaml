@@ -1,0 +1,6 @@
+services:
+  server:
+    build: !reset null
+    pull_policy: never
+    environment:
+      AA_WEB_DIR: /srv/web

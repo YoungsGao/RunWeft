@@ -3,7 +3,26 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
-const { Bridge } = require('./bridge');
+const { Bridge, origin, post, serverKey, serverOrigin, serverSocket } = require('./bridge');
+
+test('uses the configured HTTPS server for HTTP and WebSocket without reusing local credentials', async t => {
+  const address = serverOrigin('https://runweft.example.com:9443/');
+  assert.equal(serverSocket(address), 'wss://runweft.example.com:9443/api/v2/connector/ws');
+  assert.equal(serverSocket(origin), 'ws://127.0.0.1:8080/api/v2/connector/ws');
+  assert.equal(serverKey(origin, 'device'), 'device');
+  assert.notEqual(serverKey(address, 'device'), serverKey(origin, 'device'));
+  assert.notEqual(serverKey(address, 'token'), serverKey('https://other.example.com', 'token'));
+  for (const invalid of ['http://runweft.example.com', 'https://user@runweft.example.com',
+    'https://runweft.example.com/path', 'https://runweft.example.com/?foo=bar'])
+    assert.throws(() => serverOrigin(invalid), /HTTPS/);
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, address + '/api/v2/connector/auth');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.Authorization, 'Connector fixture');
+    return { ok: true, json: async () => ({ accessToken: 'fixture-token' }) };
+  });
+  assert.deepEqual(await post(address, '/connector/auth', {}, 'Connector fixture'), { accessToken: 'fixture-token' });
+});
 
 test('notifies once and stops reconnecting when the device credential is rejected', async () => {
   let attempts = 0;

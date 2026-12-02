@@ -1,9 +1,14 @@
 {
   "name": "codebuddy-desktop-bridge",
   "displayName": "RunWeft · CodeBuddy 桌面续聊",
-  "description": "将当前 CodeBuddy CN 桌面对话绑定到本机 RunWeft 服务。",
+  "description": "将当前 CodeBuddy CN 桌面对话绑定到你的 RunWeft 服务。",
   "publisher": "runweft",
-  "version": "0.2.1",
+  "version": "0.2.2",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/YoungsGao/RunWeft.git"
+  },
   "engines": {
     "vscode": "^1.106.0"
   },
@@ -18,6 +23,17 @@
     }
   },
   "contributes": {
+    "configuration": {
+      "title": "RunWeft",
+      "properties": {
+        "runweft.serverUrl": {
+          "type": "string",
+          "scope": "machine",
+          "default": "http://127.0.0.1:8080",
+          "description": "RunWeft 服务地址，例如 https://runweft.example.com。HTTP 仅用于本机测试。"
+        }
+      }
+    },
     "commands": [
       {
         "command": "runweft.repair",

@@ -1,6 +1,6 @@
 # RunWeft · CodeBuddy 桌面续聊
 
-适用于 Windows 上的 CodeBuddy CN 1.106.1 和内置 coding-copilot 3.10.0。桌面扩展在本机用现有设备协议连接 `http://127.0.0.1:8080`。手机使用同一个 RunWeft 服务及账号。
+适用于 Windows 上的 CodeBuddy CN 1.106.1 和内置 coding-copilot 3.10.0。先在 CodeBuddy 的**用户设置**中搜索 `runweft.serverUrl`，填入自己的 HTTPS 地址，例如 `https://runweft.example.com`。本机测试可保留默认值 `http://127.0.0.1:8080`。手机使用同一个 RunWeft 服务及账号。
 
 1. 在 IDE 的 CodeBuddy 聊天面板中打开已有对话。如果对话在单独的 **Agents** 窗口，先在 CodeBuddy CN 编辑器打开该任务自己的工作目录，核对侧栏中显示了同一条消息。命令在编辑器的命令面板中运行。扩展需要该文件夹处于受信任状态。
 2. 按 `Ctrl+Shift+P`，运行 **RunWeft: 连接当前 CodeBuddy 对话**。核对对话标识与消息数，选择「共享此对话」。
@@ -26,6 +26,12 @@
 扩展通过轮询 IDE 本机历史文件同步，因此是准实时而不是逐字流式。工具调用与文件修改的内容取决于 CodeBuddy CN 写入历史的格式，本仓库按字段探测做容错，未知块类型会跳过而不是报错。凭据保存在 IDE 的 SecretStorage。内置插件的命令和历史文件格式可能随 IDE 升级改变。
 
 启用模型切换后，在 Agents Anywhere 接管该会话，等待当前回复完成，再从输入框下方选择模型。列表取自 CodeBuddy 当前账号，选择写入原桌面会话。
+
+## 安装
+
+在 GitHub Release 下载 `codebuddy-desktop-bridge-0.2.2.vsix`。在 CodeBuddy CN 的扩展菜单选择「从 VSIX 安装」，选中该文件。
+
+服务器地址变更后，扩展会断开当前连接，并使用新地址对应的设备凭据。第一次使用新地址时需要重新确认分享并配对。旧地址的绑定和凭据保留在旧地址下。
 
 ## 从源码安装
 

@@ -4,6 +4,28 @@ const { hash, snapshot } = require('./history');
 const origin = 'http://127.0.0.1:8080';
 const runtime = 'codebuddy-desktop';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function serverOrigin(value) {
+  let url;
+  try { url = new URL(typeof value === 'string' ? value.trim() : ''); } catch {}
+  const local = url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (!url || url.username || url.password || url.pathname !== '/' || url.search || url.hash ||
+      (url.protocol !== 'https:' && !(url.protocol === 'http:' && local))) {
+    throw new Error('请输入 HTTPS 服务地址，例如 https://runweft.example.com。HTTP 仅用于本机测试。');
+  }
+  return url.origin;
+}
+
+function serverKey(address, key) {
+  return address === origin ? key : `server:${address}:${key}`;
+}
+
+function serverSocket(address) {
+  const url = new URL('/api/v2/connector/ws', address);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.href;
+}
+
 function runtimeState(data) {
   const lastRequest = data.requests.at(-1);
   // A fast turn can start and finish between polls. Its final idle state
@@ -12,8 +34,8 @@ function runtimeState(data) {
     selections: data.modelId ? { model: data.modelId } : {},
     metadata: { nativeRequestId: lastRequest?.id || null } };
 }
-async function post(route, data, authorization, signal) {
-  const response = await fetch(origin + '/api/v2' + route, {
+async function post(address, route, data, authorization, signal) {
+  const response = await fetch(address + '/api/v2' + route, {
     method: 'POST', redirect: 'error', signal: signal
       ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
     headers: { 'Content-Type': 'application/json', ...(authorization && { Authorization: authorization }) },
@@ -28,6 +50,7 @@ async function post(route, data, authorization, signal) {
 class Bridge {
   constructor(config, binding, host) {
     this.config = config;
+    this.address = serverOrigin(config.serverUrl ?? origin);
     this.binding = binding;
     this.host = host;
     this.sid = 'sess_cbdesktop_' + hash(config.connectorId + ':' + binding.id).slice(0, 24);
@@ -56,9 +79,9 @@ class Bridge {
   async connect() {
     const { connectorId, connectorToken } = this.config;
     const signal = this.abort.signal;
-    const auth = await post('/connector/auth', {}, 'Connector ' + connectorId + ':' + connectorToken, signal);
+    const auth = await post(this.address, '/connector/auth', {}, 'Connector ' + connectorId + ':' + connectorToken, signal);
     const bearer = 'Bearer ' + auth.accessToken;
-    const ws = new WebSocket(origin.replace('http:', 'ws:') + '/api/v2/connector/ws', {
+    const ws = new WebSocket(serverSocket(this.address), {
       headers: { Authorization: bearer }, handshakeTimeout: 6000, maxPayload: 1024 * 1024
     });
     this.ws = ws;
@@ -71,7 +94,7 @@ class Bridge {
         ws.on('message', raw => this.reply(ws, raw));
       });
       const ingest = async notifications => {
-        const result = await post('/connector/ingest', { notifications }, bearer, signal);
+        const result = await post(this.address, '/connector/ingest', { notifications }, bearer, signal);
         if (result.accepted !== notifications.length) throw new Error('同步失败 ' + (result.rejected?.[0]?.code || ''));
       };
       await ingest([{ method: 'session.meta.upsert', params: {
@@ -219,4 +242,4 @@ class Bridge {
     } finally { this.dispatching = false; }
   }
 }
-module.exports = { origin, post, Bridge, delay };
+module.exports = { origin, serverOrigin, serverKey, serverSocket, post, Bridge, delay };

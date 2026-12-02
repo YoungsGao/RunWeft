@@ -9,6 +9,8 @@
 
 [作品首页](https://youngsgao.github.io/RunWeft/) · [运行服务](#启动-go-后端) · [Connector](connector/README.md) · [CodeBuddy 桌面续聊](#codebuddy-桌面续聊) · [复现故障恢复](#故障恢复演示)
 
+在新服务器安装可直接下载 [Linux 或 Windows 部署包](https://github.com/YoungsGao/RunWeft/releases/latest)。工作电脑使用同版 Connector 和 CodeBuddy VSIX。安装、配对与手机访问见 [Release 部署手册](docs/deployment/release.md)。
+
 ![一次真实 Codex 会话的 Timeline 回放，依次展示读文件、写入报告与最终回复](docs/demo/codex-replay.gif)
 
 ## 我在 RunWeft 中实现了什么

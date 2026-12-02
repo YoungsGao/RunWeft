@@ -1,0 +1,203 @@
+name: Build and publish RunWeft Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runweft-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  workbench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: anywhere-labs/Agents-Anywhere
+          ref: 98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Build the pinned Web workbench
+        working-directory: web-next
+        env:
+          NEXT_OUTPUT: export
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
+          npm run build
+          test -f out/bootstrap/index.html
+      - run: tar -czf workbench.tar.gz LICENSE NOTICE web-next/out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workbench
+          path: workbench.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  linux:
+    name: Linux server ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    needs: workbench
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.4'
+      - uses: actions/download-artifact@v4
+        with:
+          name: workbench
+          path: upstream-export
+      - name: Build and archive the server image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          tar -xzf upstream-export/workbench.tar.gz -C upstream-export
+          python3 scripts/package-release.py linux "$GITHUB_REF_NAME" --arch "$ARCH" --out dist \
+            --upstream upstream-export --web upstream-export/web-next/out
+      - name: Install from the archive and exercise the public proxy
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir smoke
+          name="RunWeft-$GITHUB_REF_NAME-linux-$ARCH"
+          tar -xzf "dist/$name.tar.gz" -C smoke
+          docker image rm "runweft:$GITHUB_REF_NAME"
+          cd "smoke/$name"
+          trap 'bash runweft.sh logs --tail 20; bash runweft.sh down --volumes' EXIT
+          bash install.sh --local
+          curl -fsS http://127.0.0.1:8080/api/v2/health/ready | jq -e '.status == "ready"'
+          curl -fsS http://127.0.0.1:8080/bootstrap/ -o /dev/null
+          sed -i 's/^AA_DOMAIN=$/AA_DOMAIN=localhost/;s|^AA_PUBLIC_ORIGIN=$|AA_PUBLIC_ORIGIN=https://localhost|' .env
+          printf '\nAA_CADDY_TLS_DIRECTIVE=tls internal\n' >> .env
+          bash runweft.sh up -d --no-build --wait
+          timeout 45s bash -c 'until bash runweft.sh exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > ca.pem; do sleep 1; done'
+          curl -fsS --cacert ca.pem --retry 3 https://localhost/api/v2/health/ready | jq -e '.status == "ready"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  windows:
+    name: Windows native server
+    needs: workbench
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.4'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: workbench
+          path: upstream-export
+      - name: Build and inspect the native deployment bundle
+        run: |
+          tar.exe -xzf upstream-export/workbench.tar.gz -C upstream-export
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/package-release.py windows $env:GITHUB_REF_NAME --out dist --upstream upstream-export --web upstream-export/web-next/out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $name = "RunWeft-$env:GITHUB_REF_NAME-windows-amd64"
+          Expand-Archive -LiteralPath "dist/$name.zip" -DestinationPath smoke
+          Set-Location "smoke/$name"
+          ./agents-server.exe schema-version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:RUNWEFT_PUBLIC_HOST = 'runweft.example.com'
+          $env:RUNWEFT_HTTP_PORT = '8080'
+          $env:RUNWEFT_CADDY_DATA = "$PWD/data/caddy".Replace('\', '/')
+          ./caddy.exe validate --config Caddyfile --adapter caddyfile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  workstation:
+    name: Connector and CodeBuddy VSIX
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci --prefix integrations/codebuddy-desktop
+      - run: npm test
+      - run: python3 scripts/package-release.py connector "$GITHUB_REF_NAME" --out dist
+      - run: python3 scripts/package-release.py codebuddy "$GITHUB_REF_NAME" --out dist
+      - name: Inspect the VSIX manifest and packaged dependency
+        run: |
+          package=dist/codebuddy-desktop-bridge-*.vsix
+          unzip -p $package extension/package.json | jq -e '.contributes.configuration.properties["runweft.serverUrl"].scope == "machine"'
+          unzip -p $package extension/node_modules/ws/package.json | jq -e '.name == "ws"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-workstation
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish verified GitHub Release
+    needs: [linux, windows, workstation]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Prepare deployment documentation and original optional clients
+        run: |
+          cp docs/deployment/release.md dist/DEPLOYMENT.md
+          python3 scripts/package-release.py upstream-clients "$GITHUB_REF_NAME" --out dist
+          cd dist
+          sha256sum -- * > SHA256SUMS.tmp
+          mv SHA256SUMS.tmp SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Upload to a draft and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" --json isDraft --jq '.isDraft' > release-state; then
+            grep -qx true release-state || { echo "This version is already published."; exit 1; }
+          else
+            gh release create "$tag" --verify-tag --draft --title "RunWeft $tag" --notes-file docs/deployment/release-notes.md
+          fi
+          gh release upload "$tag" dist/* --clobber
+          gh release edit "$tag" --draft=false --latest

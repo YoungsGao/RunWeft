@@ -1,0 +1,19 @@
+{
+	admin off
+	skip_install_trust
+
+	storage file_system {
+		root "{$RUNWEFT_CADDY_DATA}"
+	}
+}
+
+{$RUNWEFT_PUBLIC_HOST} {
+	request_body {
+		max_size 138412032
+	}
+	reverse_proxy 127.0.0.1:{$RUNWEFT_HTTP_PORT} {
+		stream_close_delay 5m
+		header_up X-Forwarded-Host {http.request.host}
+		header_up X-Forwarded-Proto {http.request.scheme}
+	}
+}
