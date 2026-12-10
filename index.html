@@ -11,9 +11,13 @@
   <link rel="icon" href="./docs/prd/favicon.svg">
   <link rel="stylesheet" href="./docs/portfolio.css">
   <script>
-    if (/^#(overview|requirements|architecture|roadmap|acceptance)(\/|$)/.test(location.hash)) {
-      location.replace('./docs/prd/' + location.hash);
+    function openLegacyDocumentLink() {
+      if (/^#(overview|requirements|architecture|roadmap|acceptance)(\/|$)/.test(location.hash)) {
+        location.replace('./docs/prd/' + location.hash);
+      }
     }
+    window.addEventListener('hashchange', openLegacyDocumentLink);
+    openLegacyDocumentLink();
   </script>
 </head>
 <body>
