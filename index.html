@@ -3,8 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="续栈 RunWeft，自托管的远程编程 Agent 会话服务。查看真实任务回放，了解消息回执与断线恢复的实现。">
-  <title>续栈 RunWeft · 远程 Agent 会话服务</title>
+  <meta name="theme-color" content="#143831">
+  <meta name="description" content="用手机或浏览器继续工作电脑上的编程 Agent 会话。了解 RunWeft 的 Go 服务、Python Connector、桌面接管、断线恢复与验证记录。">
+  <meta property="og:title" content="续栈 RunWeft · 在手机上继续工作电脑的 Agent 会话">
+  <meta property="og:description" content="跟随一次消息派发，了解设备配对、运行时适配、Timeline 补读和桌面续聊。">
+  <title>续栈 RunWeft · 远程 Agent 会话</title>
   <link rel="icon" href="./docs/prd/favicon.svg">
   <link rel="stylesheet" href="./docs/portfolio.css">
   <script>
@@ -14,43 +17,88 @@
   </script>
 </head>
 <body>
-  <header class="bar">
-    <a class="wordmark" href="./"><span class="mark" aria-hidden="true">≋</span>RunWeft</a>
-    <nav aria-label="项目导航"><a href="./docs/prd/">技术文档</a><a href="https://github.com/YoungsGao/RunWeft">GitHub ↗</a></nav>
+  <a class="skip" href="#main">跳到正文</a>
+  <header class="bar wrap">
+    <a class="brand" href="./" aria-label="续栈 RunWeft 首页"><span aria-hidden="true">≋</span> RunWeft</a>
+    <nav aria-label="项目导航">
+      <a href="#system">架构</a><a href="#connector">Connector</a><a href="#recovery">验证</a><a href="https://github.com/YoungsGao/RunWeft">GitHub ↗</a>
+    </nav>
   </header>
-  <main>
-    <section class="hero" aria-labelledby="title">
-      <div>
-        <p class="kind">自托管 · Go 会话服务</p>
-        <h1 id="title">续栈<span lang="en">RunWeft</span></h1>
-        <p class="lead">在电脑上开始编程，<br>在手机上接管同一段会话。</p>
-        <div class="actions"><a class="button" href="#recovery">看恢复实验 ↓</a><a href="https://github.com/YoungsGao/RunWeft#启动-go-后端">本地部署 ↗</a></div>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="title">
+      <div class="pitch">
+        <p class="kind">续栈 RunWeft / 自托管 Agent 会话服务</p>
+        <h1 id="title">离开工位，<br>接着聊。</h1>
+        <p class="lead">在手机或浏览器上打开工作电脑里的编程会话。Agent 继续用原来的目录和工具，你可以跟进输出、回复审批，或发出下一条指令。</p>
+        <div class="actions"><a class="button" href="https://github.com/YoungsGao/RunWeft/blob/main/docs/deployment/release.md">部署 RunWeft ↗</a><a href="#demo">任务回放 ↓</a></div>
       </div>
-      <figure>
-        <a href="./docs/demo/codex-replay.gif" aria-label="查看原尺寸 Codex 任务回放"><img src="./docs/demo/codex-replay.gif" width="1100" height="650" alt="Codex 根据 README 写入报告，再读回文件并回复。"></a>
-        <figcaption><b>Codex 任务回放</b><span>5 条真实会话记录</span></figcaption>
+      <figure class="map" aria-labelledby="map-title">
+        <figcaption id="map-title">一次远程会话的连接路径</figcaption>
+        <ol>
+          <li><b>手机 App / Web 工作台</b><span>选项目、发消息、读 Timeline</span></li>
+          <li><small>HTTPS · WebSocket</small><b>Go 服务端</b><span>验证归属、登记回执、持久化会话</span></li>
+          <li><small>设备 RPC · 事件回传</small><b>工作电脑</b><span>Python Connector → 本机 Agent<br>或 CodeBuddy 扩展 → 原生对话</span></li>
+        </ol>
       </figure>
     </section>
-    <section id="capabilities" aria-labelledby="features">
-      <h2 id="features">我在 RunWeft 中实现了什么</h2>
-      <p class="context">我沿用 Agents Anywhere 的客户端协议，用 Go 重写服务端，并为工作机上的 Claude Desktop 和 CodeBuddy CN 接入已有对话。</p>
-      <div class="features">
-        <article><h3>Claude Desktop 原会话接管</h3><p>在 Windows 上把远端消息送回原 Code 会话，从网页修改模型、响应工具审批。通过两次真实写文件请求验证了单次批准和拒绝。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft/blob/main/connector/README.md#接管-claude-desktop-的-code-会话">接管与审批 ↗</a></p></article>
-        <article><h3>CodeBuddy 桌面续聊</h3><p>把 CodeBuddy CN 桌面上已有的对话绑定到本机 RunWeft，手机接管后继续发消息；同步文字、思考与工具调用，审批留在电脑上完成。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft/tree/main/integrations/codebuddy-desktop">安装扩展 ↗</a></p></article>
-        <article><h3>Codex 运行中的历史补读</h3><p>Codex 仍在运行时，如果桌面实时连接中断，Connector 可以从本机会话记录补齐输出，让远端读者继续跟进任务。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft/blob/main/connector/tests/test_codex_runtime.py">查看回归测试 ↗</a></p></article>
-        <article><h3>自托管部署</h3><p>Docker Compose 提供 Server、MySQL 与 Redis，可按需叠加 Caddy HTTPS 和 RabbitMQ；数据留在自己的服务器上。</p><p class="more"><a href="https://github.com/YoungsGao/RunWeft#启动-go-后端">部署步骤 ↗</a></p></article>
+
+    <section id="system" class="section wrap" aria-labelledby="flow-title">
+      <header class="section-head"><h2 id="flow-title">一条消息如何往返</h2><a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/s08-s13.md">会话协议 ↗</a></header>
+      <ol class="flow" id="capabilities">
+        <li><h3>读取会话</h3><p>客户端先取快照和事件游标，再领取一次性票据订阅 WebSocket。可选 Web 工作台由 Go 托管静态导出，手机 App 使用同一套 API v2。</p></li>
+        <li><h3>登记与派发</h3><p>用户发送带 <code>clientMessageId</code> 的请求。Go 核对账号、设备与会话，在 MySQL 登记操作回执，然后通过设备通道交给工作电脑。忙碌会话可按策略排队。</p></li>
+        <li><h3>执行与审批</h3><p>Connector 根据实例和原生会话 ID 选择适配器。本机 Runtime 运行工具并报告能力，支持远程审批的会话可以将用户选择送回原请求。</p></li>
+        <li><h3>更新屏幕</h3><p>Connector 将回复、工具调用和回合状态转换为事件。服务端提交 Timeline 后通知订阅者，客户端按条目 ID 与修订号更新正在生成的回复。</p></li>
+      </ol>
+      <p class="note">同一套账号与设备归属检查也用于项目管理、文件与附件、终端转发、计划与目标、模型渠道、分享和管理统计。<a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/s14-s24.md">查看接口与实现 ↗</a></p>
+    </section>
+
+    <section id="connector" class="band" aria-labelledby="connector-title"><div class="wrap split">
+      <header><p class="kind">工作电脑 / Python 3.12+</p><h2 id="connector-title">Connector<br>接住执行的那一端</h2>
+        <p>六位配对码把设备交给当前账号。Connector 主动连接服务端，发现可用 Runtime、启停实例，处理设备 RPC，并在本机提供文件、Shell 和 PTY。</p>
+        <a href="https://github.com/YoungsGao/RunWeft/blob/main/connector/README.md">配对与运行指南 ↗</a>
+      </header>
+      <dl class="adapters">
+        <dt>Codex 与 Claude</dt><dd>分别使用各自 SDK。Codex 的实时连接中断后可补读原生历史。Claude Desktop 在适配的 Windows 版本上还可向原 Code 窗口续发消息，匹配审批卡片后响应单次批准或拒绝。</dd>
+        <dt>DSH、Pi 与 ACP</dt><dd>DSH 接入本机 Bridge。Pi、CodeBuddy Code、Hermes 等复用 ACP 的工作区准备、创建、交互与恢复流程，各 profile 提供启动入口与能力差异。</dd>
+        <dt>状态怎样留下来</dt><dd>Connector 按设备和实例保存检查点。历史扫描只提交已被服务端接受的变化。ACP 用本地 SQLite 保存原生绑定、创建操作和待发通知，状态改变时推进修订号。</dd>
+        <dt>CodeBuddy 桌面扩展</dt><dd>扩展独立配对并轮询 IDE 历史。可以共享已有对话，或在受信任且已授权的项目里用文本新建桌面对话。文字、思考和工具条目同步到远端，审批与中断留在 IDE。<a href="https://github.com/YoungsGao/RunWeft/blob/main/integrations/codebuddy-desktop/README.md">扩展安装与版本 ↗</a></dd>
+      </dl>
+    </div></section>
+
+    <section id="decisions" class="section wrap split" aria-labelledby="decision-title">
+      <header><h2 id="decision-title">设计取舍与异常处理</h2><p>模型在工作电脑上运行。服务器保存可恢复的历史，工作电脑保有原生上下文和工具权限。</p></header>
+      <div class="decisions">
+        <details open><summary>发出消息，设备却没回执</summary><p>服务端保留 <code>outcome_unknown</code>。相同消息 ID 和内容重试时先查原操作，设备上报带该 ID 的 Timeline 记录后才确认送达。新建 ACP 会话也带修订号，迟到的旧状态不能覆盖已确认的创建结果。</p></details>
+        <details><summary>手机错过了实时输出</summary><p>客户端带上次游标读取事件差量。变化过多或游标跨过重置点时，服务端要求重新取快照。这样多了一次持久化写入，但断线后仍能读到完整条目。</p></details>
+        <details><summary>设备重连到了另一个 Go 实例</summary><p>启用 Redis 后，租约记录当前持有设备连接的实例，跨实例 RPC 路由到该实例。旧连接释放租约时必须匹配令牌。数据库仍保存历史；多实例终端的客户端和 relay 回调需要路由到同一实例。</p></details>
+        <details><summary>后台队列或桌面连接中断</summary><p>可选 RabbitMQ 承担用量聚合和缩略图任务。任务先写 MySQL Outbox，恢复后按任务 ID 处理重复投递。CodeBuddy 凭据被拒绝时停止重连，可以重新配对原设备来保留已有会话。</p></details>
       </div>
     </section>
-    <section id="recovery" aria-labelledby="results">
-      <h2 id="results">连接中断后，会话怎样恢复？</h2>
-      <p class="context">本机单实例 Go 服务连接 MySQL 8.4.8，由测试 Connector 模拟故障。每个场景运行三次。</p>
-      <div class="cases">
-        <article><h3>设备丢了回执</h3><p class="metric">0 <small>次重复启动</small></p><p>设备已经接单，服务端却没有收到确认。客户端用同一消息 ID 重试，服务端查询已有操作，等设备上报执行记录后确认送达。</p></article>
-        <article><h3>客户端中途断线</h3><p class="metric">3 / 3 <small>次补读一致</small></p><p>离线期间发生两条变化。重连端从上次读到的位置补齐记录，与持续在线端逐条一致，随后继续接收实时输出。</p></article>
+
+    <section id="recovery" class="evidence"><div class="wrap">
+      <header class="section-head"><h2>故障恢复的实测记录</h2><a href="./docs/demo/recovery-sample.json">逐次样本 JSON ↗</a></header>
+      <p class="intro">单实例 Go 服务连接 MySQL 8.4.8，由受控 Connector 注入故障。实验关闭 Redis，不调用模型。</p>
+      <div class="results">
+        <article><p class="metric">0 <small>次重复启动</small></p><h3>三次丢回执，每次仅执行一次</h3><p>每轮从首次请求的 503，经同 ID 查证的 409，到找到消息记录后的 200，合计只触发一次派发。</p></article>
+        <article><p class="metric">3 / 3 <small>次补读一致</small></p><h3>重连端追上持续在线端</h3><p>每轮断线期间写入两条变化。重连后核对条目 ID、顺序、修订、状态和正文，并确认下一条实时事件仍能送达。</p></article>
       </div>
-      <div class="links"><a href="./docs/demo/recovery-sample.json">查看逐次样本 ↗</a><a href="https://github.com/YoungsGao/RunWeft#故障恢复演示">复现实验 ↗</a></div>
+      <a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/recovery-demo.md">复现故障实验 ↗</a>
+    </div></section>
+
+    <section class="section wrap split" id="demo" aria-labelledby="checks-title">
+      <div><h2 id="checks-title">测试与执行回放</h2><p>Go CI 连接 MySQL、Redis、RabbitMQ 做竞态与集成测试，再通过 HTTPS 检查协议、附件和备份恢复。本仓库 Connector 另测 ACP 创建、摄取重试与同步状态。Node 测试覆盖桌面会话绑定、目录授权和需求页深链接。</p>
+        <div class="links"><a href="https://github.com/YoungsGao/RunWeft/actions/workflows/quality.yml">CI 运行记录 ↗</a><a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/benchmark.md">k6 压测方法 ↗</a></div>
+        <details class="replay"><summary>播放真实 Codex 任务回放</summary><figure><img src="./docs/demo/codex-replay.gif" width="1100" height="650" loading="lazy" alt="Codex 读取 README、写入报告、读回文件并回复的会话时间线"><figcaption>回放来自一次真实任务的服务端记录。上方恢复实验使用受控设备。</figcaption></figure></details>
+      </div>
+      <aside class="limits"><h3>现有局限</h3><ul>
+        <li>继续执行需要工作机在线且本机 Agent 已安装并登录。手机和 Web 的兼容范围取决于配套客户端及 Runtime 报告的能力。</li>
+        <li>Claude Desktop 适配 Windows 1.18286.0，要求桌面已解锁且原窗口可用。CodeBuddy CN 适配 1.106.1 与 coding-copilot 3.10.0，约每 1.2 秒读取一次历史。</li>
+        <li>恢复样本来自本机单实例。k6 脚本提供相同历史分页负载与阈值，生产容量仍需按部署配置测量。</li>
+      </ul></aside>
     </section>
   </main>
-  <footer><b>RunWeft · 续栈</b><p>手机 App 和可选 Web 工作台复用上游版本。工作机 Connector 基于 <a href="https://github.com/anywhere-labs/Agents-Anywhere/tree/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008">Agents Anywhere</a> 扩展。<a href="https://github.com/YoungsGao/RunWeft/blob/main/NOTICE">来源与许可</a></p></footer>
+  <footer class="wrap"><b>续栈 RunWeft</b><p>手机与 Web 客户端沿用 Agents Anywhere。项目包含自托管服务、派生 Connector 与 CodeBuddy 桌面扩展。</p>
+    <div class="links"><a href="./docs/prd/">需求与技术方案</a><a href="https://github.com/YoungsGao/RunWeft/releases/latest">下载安装包</a><a href="https://github.com/YoungsGao/RunWeft/blob/main/NOTICE">上游来源与许可</a></div></footer>
 </body>
 </html>

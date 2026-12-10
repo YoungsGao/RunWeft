@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 
 from connector.server.sync_state import JsonSyncStateStore
@@ -27,7 +28,8 @@ def test_json_sync_state_round_trip_and_delete(tmp_path) -> None:
     assert state.cursor == {"position": 2}
     assert state.metadata == {"name": "Demo"}
     assert json.loads(path.read_text())["version"] == 1
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
 
     store.delete_runtime("codex", "connector-1")
     assert store.get("codex", "connector-1", "thread-1") is None

@@ -549,16 +549,16 @@
   ],
   "boundaries": [
     {
-      "title": "Go 重构范围",
+      "title": "Go 会话服务",
       "text": "Server 负责协议、RPC、持久化和实时事件。"
     },
     {
-      "title": "Pi Python Connector",
-      "text": "在上游 Python 执行框架中接入 Pi，依赖及差异按版本记录。"
+      "title": "工作机 Connector",
+      "text": "Python Connector 管理设备通道与 Runtime 实例，使用 SDK、Bridge 与 ACP 执行任务并上报 Timeline。"
     },
     {
-      "title": "直接复用其他执行端",
-      "text": "原客户端、DSH 插件及其他上游 Connector 使用配套发行版本。"
+      "title": "客户端与桌面接管",
+      "text": "手机与 Web 使用配套客户端。Claude Desktop 由 Connector 接管，CodeBuddy CN 桌面扩展独立配对。"
     }
   ],
   "protocols": [
@@ -603,7 +603,7 @@
         "AcpRuntime",
         "@openma/pi-acp"
       ],
-      "text": "上游承担通用 ACP 交互；Pi 接入按会话报告能力并回传执行事件。",
+      "text": "Connector 的 ACP 适配层管理准备、创建和交互。Pi 使用专属配置并按会话报告能力。",
       "ids": [
         "P01",
         "P03",
