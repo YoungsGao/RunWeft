@@ -1,9 +1,9 @@
 {
   "name": "codebuddy-desktop-bridge",
-  "displayName": "RunWeft · CodeBuddy 桌面续聊",
-  "description": "将当前 CodeBuddy CN 桌面对话绑定到你的 RunWeft 服务。",
+  "displayName": "RunWeft · CodeBuddy 桌面会话",
+  "description": "在 RunWeft 中新建和继续 CodeBuddy CN 桌面对话。",
   "publisher": "runweft",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -35,6 +35,10 @@
       }
     },
     "commands": [
+      {
+        "command": "runweft.enableCreation",
+        "title": "RunWeft: 启用当前项目远程新建会话"
+      },
       {
         "command": "runweft.repair",
         "title": "RunWeft: 重新配对原设备"

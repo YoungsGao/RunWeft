@@ -1,6 +1,17 @@
-# RunWeft · CodeBuddy 桌面续聊
+# RunWeft · CodeBuddy 桌面会话
 
 适用于 Windows 上的 CodeBuddy CN 1.106.1 和内置 coding-copilot 3.10.0。先在 CodeBuddy 的**用户设置**中搜索 `runweft.serverUrl`，填入自己的 HTTPS 地址，例如 `https://runweft.example.com`。本机测试可保留默认值 `http://127.0.0.1:8080`。手机使用同一个 RunWeft 服务及账号。
+
+## 从 Agents Anywhere 新建桌面会话
+
+1. 在 CodeBuddy CN 打开并信任要使用的项目文件夹，登录 CodeBuddy 并打开聊天面板。按 `Ctrl+Shift+P`，运行 **RunWeft: 启用当前项目远程新建会话**。核对项目路径和服务器地址，确认授权。这个步骤只需在每个要接入的项目中做一次。已有配对的工作区会复用原设备。首次使用时按下文的配对步骤操作。
+2. 在 Agents Anywhere 侧边栏打开 **CodeBuddy 桌面** 设备。在 **Agent Runtime → 可添加** 中点「刷新」，添加并启用 **CodeBuddy 桌面**。
+3. 点「新会话」，选择 **CodeBuddy 桌面设备 → CodeBuddy 桌面 Runtime**，再选已授权的项目。项目还没在列表里时，从工作区菜单打开「浏览文件系统」，确认显示的已授权文件夹。发送第一条消息后会自动添加项目并在 CodeBuddy 桌面创建新对话。
+4. 保持该 CodeBuddy 窗口打开。首条消息使用 CodeBuddy 当前模型，回复同步到 Agents Anywhere。需要续聊时，在 CodeBuddy 打开同一个原生对话，再在 Agents Anywhere 接管并发送。
+
+远程创建范围为当前已授权的本机文件夹。要接入另一个目录，先在 CodeBuddy 打开对应文件夹并启用。请在准备远程创建前发送或保存桌面输入框中的草稿。
+
+## 接入已有桌面对话
 
 1. 在 IDE 的 CodeBuddy 聊天面板中打开已有对话。如果对话在单独的 **Agents** 窗口，先在 CodeBuddy CN 编辑器打开该任务自己的工作目录，核对侧栏中显示了同一条消息。命令在编辑器的命令面板中运行。扩展需要该文件夹处于受信任状态。
 2. 按 `Ctrl+Shift+P`，运行 **RunWeft: 连接当前 CodeBuddy 对话**。核对对话标识与消息数，选择「共享此对话」。
@@ -29,7 +40,7 @@
 
 ## 安装
 
-在 GitHub Release 下载 `codebuddy-desktop-bridge-0.2.2.vsix`。在 CodeBuddy CN 的扩展菜单选择「从 VSIX 安装」，选中该文件。
+在 CodeBuddy CN 的扩展菜单选择「从 VSIX 安装」，选中 `codebuddy-desktop-bridge-0.2.3.vsix`。也可以按下文从源码打包。
 
 服务器地址变更后，扩展会断开当前连接，并使用新地址对应的设备凭据。第一次使用新地址时需要重新确认分享并配对。旧地址的绑定和凭据保留在旧地址下。
 

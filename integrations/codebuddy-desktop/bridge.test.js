@@ -72,11 +72,12 @@ test('binds a phone request to the original conversation and acknowledges its na
     }
   };
   const bridge = new Bridge({ connectorId: 'test' }, { id, dir }, host);
+  const [session] = bridge.sessions.values();
   const before = [];
-  await bridge.sync(batch => before.push(...batch));
+  await session.sync(batch => before.push(...batch));
   assert.equal(before.at(-1).params.state.status, 'idle');
-  const args = { sessionId: bridge.sid, externalSessionId: id, content: 'continue', clientMessageId: 'msg1' };
-  assert.equal((await bridge.handle('runtime.modelCatalog', { sessionId: bridge.sid })).catalog.models[0].selectionId, 'demo');
+  const args = { sessionId: session.sid, externalSessionId: id, content: 'continue', clientMessageId: 'msg1' };
+  assert.equal((await bridge.handle('runtime.modelCatalog', { sessionId: session.sid })).catalog.models[0].selectionId, 'demo');
   assert.ok((await bridge.handle('session.capabilities', args)).capabilitySet.capabilities.some(c => c.capabilityId === 'catalog.model'));
   const choice = await bridge.handle('session.selections.update', { ...args, selections: { model: 'demo' } });
   assert.equal(choice.state.selections.model, 'demo');
@@ -85,11 +86,11 @@ test('binds a phone request to the original conversation and acknowledges its na
   await assert.rejects(bridge.handle('session.send_message', { ...args, externalSessionId: 'other' }), /绑定/);
   await bridge.handle('session.send_message', args);
   const notices = [];
-  await bridge.sync(batch => notices.push(...batch));
+  await session.sync(batch => notices.push(...batch));
   assert.equal(notices[0].params.item.source.clientMessageId, 'msg1');
   assert.equal(notices[1].params.item.content.text, 'reply');
-  assert.deepEqual(notices[2].params, { sessionId: bridge.sid, turnId: 'msg1', outcome: 'completed' });
-  await bridge.sync(batch => notices.push(...batch));
+  assert.deepEqual(notices[2].params, { sessionId: session.sid, turnId: 'msg1', outcome: 'completed' });
+  await session.sync(batch => notices.push(...batch));
   await bridge.handle('session.send_message', args);
   assert.equal(notices[3].method, 'session.state.updated');
   assert.equal(notices[3].params.state.status, 'idle');
@@ -97,4 +98,61 @@ test('binds a phone request to the original conversation and acknowledges its na
   assert.deepEqual((await bridge.handle('session.state', args)).state, notices[3].params.state);
   assert.equal(notices.length, 4);
   assert.equal(dispatches, 1);
+});
+
+test('starts a new native conversation once in the authorized project and restores its binding', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'runweft-create-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.mkdir(path.join(dir, 'messages'));
+  const cwd = 'E:/work/demo';
+  const original = 'a'.repeat(32), native = 'b'.repeat(32), user = 'c'.repeat(32);
+  const store = new Map();
+  let current = original, created = 0, sent = 0;
+  const host = {
+    get: key => store.get(key), save: (key, value) => store.set(key, value),
+    workspace: authorized => { assert.equal(authorized, cwd); return cwd; },
+    active: () => current,
+    newConversation: async () => {
+      created++;
+      current = native;
+      return { id: native, dir };
+    },
+    send: async (target, content) => {
+      assert.equal(target, native);
+      assert.equal(content, 'first message');
+      sent++;
+      await fs.writeFile(path.join(dir, 'messages', user + '.json'), JSON.stringify({ id: user, role: 'user',
+        extra: JSON.stringify({ sourceContentBlocks: [{ type: 'text', text: content }] }) }));
+      await fs.writeFile(path.join(dir, 'index.json'), JSON.stringify({ messages: [{ id: user, role: 'user' }],
+        requests: [{ id: 'request', messages: [user], state: 'complete' }] }));
+      return { id: native };
+    }
+  };
+  const config = { connectorId: 'device' };
+  const binding = { id: original, cwd };
+  const bridge = new Bridge(config, binding, host, cwd);
+  const runtime = { runtime: 'codebuddy-desktop', runtimeId: 'rti_desktop' };
+  assert.equal((await bridge.handle('runtime.discover', {})).runtimeTypes[0].runtimeType, runtime.runtime);
+  assert.equal((await bridge.handle('runtime.validateConfig', { ...runtime, config: {} })).valid, true);
+  assert.equal((await bridge.handle('runtime.start', runtime)).status, 'running');
+  assert.equal((await bridge.handle('fs.readDir', { path: '~' })).path, cwd);
+  await assert.rejects(bridge.handle('fs.readDir', { path: 'E:/work' }), /只能选择/);
+
+  const request = { ...runtime, sessionId: 'sess_new', clientMessageId: 'first', content: '  first message  ' };
+  await assert.rejects(bridge.handle('session.create', { ...request, cwd: 'E:/other' }), /选择已授权/);
+  await assert.rejects(bridge.handle('session.create', { ...request, cwd, attachments: [{}] }), /支持发送文字/);
+  assert.equal(created, 0);
+  const result = await bridge.handle('session.create', { ...request, cwd: 'e:\\WORK\\demo' });
+  assert.equal(result.externalSessionId, native);
+  assert.equal(bridge.sessions.size, 2);
+  const restored = new Bridge(config, binding, host, cwd);
+  assert.deepEqual(await restored.handle('session.create', { ...request, cwd }), result);
+  assert.equal(created, 1);
+  assert.equal(sent, 1);
+  const notices = [];
+  await restored.sessions.get(request.sessionId).publish(batch => notices.push(...batch));
+  assert.equal(notices[0].params.runtimeId, runtime.runtimeId);
+  assert.equal(notices[0].params.externalSessionId, native);
+  assert.equal(notices[1].params.item.source.clientMessageId, request.clientMessageId);
+  assert.equal(notices[2].params.outcome, 'completed');
 });

@@ -75,6 +75,24 @@ class Store:
             (kind, key, json.dumps(value, ensure_ascii=False, allow_nan=False)),
         )
 
+    @staticmethod
+    def creation_revision(value: dict) -> int:
+        # Older stores published revision 1 for every phase. Give their settled
+        # operations a newer revision so a server can replace its cached state.
+        return value.get("revision", 1 if value["phase"] in {"opening", "submitting"} else 2)
+
+    def put_creation(self, value: dict) -> None:
+        key = value["operation_id"]
+        previous = self.get("creation", key)
+        body = {k: v for k, v in value.items() if k != "revision"}
+        revision = 1
+        if previous is not None:
+            revision = self.creation_revision(previous)
+            before = {k: v for k, v in previous.items() if k != "revision"}
+            if before != body:
+                revision += 1
+        self.put("creation", key, {**body, "revision": revision})
+
     def delete(self, kind: str, key: str) -> None:
         self.db.execute("DELETE FROM records WHERE kind=? AND id=?", (kind, key))
 

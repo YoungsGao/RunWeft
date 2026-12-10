@@ -365,7 +365,7 @@ class AcpRuntime(AgentRuntime):
                     row = self.app.store.require("creation", key)
                     if row["message_accepted"] is None:
                         row["phase"] = "outcome_unknown"
-                        self.app.store.put("creation", key, row)
+                        self.app.store.put_creation(row)
                 result = self.app.creation_view(key)
             elif method == "close_session":
                 result = await self.app.close_session(
