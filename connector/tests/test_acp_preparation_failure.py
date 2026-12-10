@@ -66,3 +66,26 @@ def test_failure_after_the_agent_started_keeps_an_unknown_outcome(tmp_path) -> N
         assert view["failure"]["code"] == "agent_open_failed"
 
     asyncio.run(scenario())
+
+
+def test_creation_state_advances_and_repairs_a_legacy_settled_revision(tmp_path) -> None:
+    app = service(tmp_path)
+    start = {
+        "operation_id": "creation", "session_id": "session", "phase": "submitting",
+        "platform_session_created": True, "agent_session_created": True, "message_accepted": None,
+    }
+    done = {**start, "phase": "accepted", "message_accepted": True}
+    try:
+        app.store.put_creation(start)
+        submitting = app.creation_view("creation")
+        app.store.put_creation(done)
+        accepted = app.creation_view("creation")
+        assert accepted["messageAccepted"] is True
+        assert accepted["revision"] == submitting["revision"] + 1
+        app.store.put_creation(done)
+        assert app.creation_view("creation") == accepted
+
+        app.store.put("creation", "legacy", {**done, "operation_id": "legacy"})
+        assert app.creation_view("legacy")["revision"] > 1
+    finally:
+        app.store.close()

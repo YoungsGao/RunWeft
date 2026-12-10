@@ -1,9 +1,27 @@
 const WebSocket = require('ws');
+const path = require('node:path');
 const { hash, snapshot } = require('./history');
 
 const origin = 'http://127.0.0.1:8080';
 const runtime = 'codebuddy-desktop';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const desktopRuntime = {
+  runtimeType: runtime, displayName: 'CodeBuddy 桌面', available: true,
+  implementationType: 'desktop', instancePolicy: 'single',
+  configSchema: { revision: 1, defaults: {}, schema: { type: 'object', additionalProperties: false, properties: {} } }
+};
+
+function samePath(left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string') return false;
+  const windows = path.win32.isAbsolute(right) && !right.startsWith('/');
+  const syntax = windows ? path.win32 : path.posix;
+  if (!syntax.isAbsolute(left)) return false;
+  const normalize = value => {
+    const resolved = syntax.resolve(value);
+    return windows ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(left) === normalize(right);
+}
 
 function serverOrigin(value) {
   let url;
@@ -47,75 +65,35 @@ async function post(address, route, data, authorization, signal) {
   return response.json();
 }
 
-class Bridge {
-  constructor(config, binding, host) {
-    this.config = config;
-    this.address = serverOrigin(config.serverUrl ?? origin);
+class DesktopSession {
+  constructor(connectorId, binding, host, abort) {
     this.binding = binding;
     this.host = host;
-    this.sid = 'sess_cbdesktop_' + hash(config.connectorId + ':' + binding.id).slice(0, 24);
-    this.abort = new AbortController();
-    this.seen = new Map();
+    this.abort = abort;
+    this.sid = binding.sessionId || 'sess_cbdesktop_' + hash(connectorId + ':' + binding.id).slice(0, 24);
+    this.runtimeId = binding.runtimeId || runtime;
     this.journalKey = 'turn:' + this.sid;
+    this.reset();
   }
-  stop() {
-    this.abort.abort();
-    this.ws?.terminate();
+
+  reset() {
+    this.publishedMeta = false;
+    this.publishedState = undefined;
+    this.seen = new Map();
   }
-  async run() {
-    while (!this.abort.signal.aborted) {
-      try { await this.connect(); }
-      catch (err) {
-        if (this.abort.signal.aborted) return;
-        this.host.log?.(err.message);
-        if (err.route === '/connector/auth' && err.status === 401) {
-          this.host.credentialRejected?.();
-          return;
-        }
-      }
-      if (!this.abort.signal.aborted) await delay(2500);
-    }
-  }
-  async connect() {
-    const { connectorId, connectorToken } = this.config;
-    const signal = this.abort.signal;
-    const auth = await post(this.address, '/connector/auth', {}, 'Connector ' + connectorId + ':' + connectorToken, signal);
-    const bearer = 'Bearer ' + auth.accessToken;
-    const ws = new WebSocket(serverSocket(this.address), {
-      headers: { Authorization: bearer }, handshakeTimeout: 6000, maxPayload: 1024 * 1024
-    });
-    this.ws = ws;
-    ws.on('error', err => { if (this.host.log) this.host.log(err.message); });
-    try {
-      await new Promise((resolve, reject) => {
-        ws.once('open', resolve);
-        ws.once('error', reject);
-        ws.once('close', () => reject(new Error('设备连接关闭')));
-        ws.on('message', raw => this.reply(ws, raw));
-      });
-      const ingest = async notifications => {
-        const result = await post(this.address, '/connector/ingest', { notifications }, bearer, signal);
-        if (result.accepted !== notifications.length) throw new Error('同步失败 ' + (result.rejected?.[0]?.code || ''));
-      };
+
+  async publish(ingest) {
+    if (!this.publishedMeta) {
       await ingest([{ method: 'session.meta.upsert', params: {
-        sessionId: this.sid, externalSessionId: this.binding.id, runtime, runtimeId: runtime,
-        title: 'CodeBuddy 桌面 · ' + this.binding.id.slice(-8),
+        sessionId: this.sid, externalSessionId: this.binding.id, runtime, runtimeId: this.runtimeId,
+        title: this.binding.sessionId ? undefined : 'CodeBuddy 桌面 · ' + this.binding.id.slice(-8),
         cwd: this.binding.cwd || '/CodeBuddy Desktop'
       } }]);
-      this.seen.clear();
-      this.publishedState = undefined;
-      this.failures = 0;
-      while (!signal.aborted && ws.readyState === WebSocket.OPEN) {
-        try { await this.sync(ingest); this.failures = 0; }
-        catch (err) {
-          // 历史文件暂时缺失或 IDE 正在写入时，连接保持，下一轮重试。
-          if ((this.failures = (this.failures || 0) + 1) === 1 && this.host.log) this.host.log('同步重试：' + err.message);
-          if (this.failures >= 10) throw err;
-        }
-        await delay(1200);
-      }
-    } finally { ws.terminate(); }
+      this.publishedMeta = true;
+    }
+    await this.sync(ingest);
   }
+
   async sync(ingest) {
     const data = await snapshot(this.binding.dir, this.sid);
     const { items, requests } = data;
@@ -152,18 +130,7 @@ class Bridge {
       this.publishedState = signature;
     }
   }
-  async reply(ws, raw) {
-    let req;
-    try { req = JSON.parse(raw); } catch { return; }
-    if (req.type !== 'request' || !req.id) return;
-    let frame;
-    try { frame = { ok: true, result: await this.handle(req.method, req.params || {}) }; }
-    catch (err) { frame = { ok: false, error: { code: 'desktop_bridge_error', message: err.message } }; }
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'response', id: req.id, ...frame }));
-  }
   async handle(method, p) {
-    if (method === 'connector.deviceSettings.apply') return { applied: true };
-    if (method === 'runtime.discover') return { runtimeTypes: [] };
     const externalMatches = p.externalSessionId === this.binding.id ||
       (method === 'runtime.modelCatalog' && p.externalSessionId === undefined);
     if (p.sessionId !== this.sid || !externalMatches || this.abort.signal.aborted)
@@ -177,7 +144,7 @@ class Bridge {
     }
     if (method === 'runtime.modelCatalog') {
       const models = await this.host.models(this.binding.id);
-      return { catalog: { runtime, runtimeId: runtime, revision: 1, models: models.map(model => ({
+      return { catalog: { runtime, runtimeId: this.runtimeId, revision: 1, models: models.map(model => ({
         id: model.id, selectionId: model.id, displayName: model.name, default: model.isDefault,
         reasoningItems: [], metadata: { enabled: model.enabled }
       })) } };
@@ -242,4 +209,178 @@ class Bridge {
     } finally { this.dispatching = false; }
   }
 }
-module.exports = { origin, serverOrigin, serverKey, serverSocket, post, Bridge, delay };
+
+class Bridge {
+  constructor(config, binding, host, workspace) {
+    this.config = config;
+    this.address = serverOrigin(config.serverUrl ?? origin);
+    this.host = host;
+    this.workspace = workspace;
+    this.abort = new AbortController();
+    this.sessions = new Map();
+    const created = workspace ? host.get('createdSessions') || [] : [];
+    for (const entry of created) this.addSession(entry);
+    if (binding && !created.some(entry => entry.id === binding.id)) this.addSession(binding);
+  }
+
+  addSession(binding) {
+    const session = new DesktopSession(this.config.connectorId, binding, this.host, this.abort);
+    this.sessions.set(session.sid, session);
+    return session;
+  }
+
+  stop() {
+    this.abort.abort();
+    this.ws?.terminate();
+  }
+  async run() {
+    while (!this.abort.signal.aborted) {
+      try { await this.connect(); }
+      catch (err) {
+        if (this.abort.signal.aborted) return;
+        this.host.log?.(err.message);
+        if (err.route === '/connector/auth' && err.status === 401) {
+          this.host.credentialRejected?.();
+          return;
+        }
+      }
+      if (!this.abort.signal.aborted) await delay(2500);
+    }
+  }
+  async connect() {
+    const { connectorId, connectorToken } = this.config;
+    const signal = this.abort.signal;
+    const auth = await post(this.address, '/connector/auth', {}, 'Connector ' + connectorId + ':' + connectorToken, signal);
+    const bearer = 'Bearer ' + auth.accessToken;
+    const ws = new WebSocket(serverSocket(this.address), {
+      headers: { Authorization: bearer, 'X-Device-OS': process.platform === 'win32' ? 'windows' : process.platform },
+      handshakeTimeout: 6000, maxPayload: 1024 * 1024
+    });
+    this.ws = ws;
+    ws.on('error', err => { if (this.host.log) this.host.log(err.message); });
+    try {
+      await new Promise((resolve, reject) => {
+        ws.once('open', resolve);
+        ws.once('error', reject);
+        ws.once('close', () => reject(new Error('设备连接关闭')));
+        ws.on('message', raw => this.reply(ws, raw));
+      });
+      const ingest = async notifications => {
+        const result = await post(this.address, '/connector/ingest', { notifications }, bearer, signal);
+        if (result.accepted !== notifications.length) throw new Error('同步失败 ' + (result.rejected?.[0]?.code || ''));
+      };
+      await ingest([{ method: 'protocol.capabilitiesUpdated', params: { revision: 1, capabilities: [] } }]);
+      for (const session of this.sessions.values()) session.reset();
+      let heartbeatAt = 0;
+      while (!signal.aborted && ws.readyState === WebSocket.OPEN) {
+        if (Date.now() >= heartbeatAt) {
+          await ingest([{ method: 'connector.heartbeat', params: {} }]);
+          heartbeatAt = Date.now() + 30_000;
+        }
+        for (const session of this.sessions.values()) {
+          if (signal.aborted || ws.readyState !== WebSocket.OPEN) break;
+          try {
+            await session.publish(ingest);
+            session.syncFailed = false;
+          } catch (err) {
+            if (!session.syncFailed) this.host.log?.('同步重试：' + err.message);
+            session.syncFailed = true;
+          }
+        }
+        await delay(1200);
+      }
+    } finally { ws.terminate(); }
+  }
+
+  async reply(ws, raw) {
+    let req;
+    try { req = JSON.parse(raw); } catch { return; }
+    if (req.type !== 'request' || !req.id) return;
+    let frame;
+    try { frame = { ok: true, result: await this.handle(req.method, req.params || {}) }; }
+    catch (err) { frame = { ok: false, error: { code: 'desktop_bridge_error', message: err.message } }; }
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'response', id: req.id, ...frame }));
+  }
+  async handle(method, p) {
+    if (this.abort.signal.aborted) throw new Error('共享已停止');
+    if (method === 'connector.deviceSettings.apply') return { applied: true };
+    if (method === 'runtime.discover') return { runtimeTypes: this.workspace ? [desktopRuntime] : [] };
+    if (method === 'fs.readDir' && this.workspace) {
+      const cwd = await this.host.workspace(this.workspace);
+      if (!['', '.', './', '~', '~/'].includes(p.path) && !samePath(p.path, cwd))
+        throw new Error('只能选择已授权的 CodeBuddy 工作区：' + cwd);
+      return { path: cwd, targetPath: cwd, targetType: 'directory', entries: [], truncated: false };
+    }
+    if (p.runtime === runtime && /^rti_[\w-]{1,124}$/.test(p.runtimeId || '')) {
+      if (method === 'runtime.validateConfig')
+        return { valid: Boolean(this.workspace && p.config && Object.keys(p.config).length === 0) };
+      if (method === 'runtime.start') {
+        await this.host.workspace(this.workspace);
+        await this.host.save('desktopRuntime', p.runtimeId);
+        return { status: 'running' };
+      }
+      if (method === 'runtime.stop') {
+        if (this.host.get('desktopRuntime') === p.runtimeId) await this.host.save('desktopRuntime', undefined);
+        return { status: 'stopped' };
+      }
+      if (method === 'runtime.capabilities' && this.workspace)
+        return { capabilitySet: { revision: 1, capabilities: [] } };
+      if (method === 'session.create') return this.createSession(p);
+    }
+    const session = this.sessions.get(p.sessionId);
+    if (!session) throw new Error('只可操作本窗口绑定的会话');
+    if (this.creating && ['session.send_message', 'session.selections.update'].includes(method))
+      throw new Error('请等待桌面新会话创建完成');
+    return session.handle(method, p);
+  }
+
+  async createSession(p) {
+    if (!this.workspace || p.runtimeId !== this.host.get('desktopRuntime'))
+      throw new Error('请先在 CodeBuddy 启用该工作区的远程新建会话');
+    if (!/^sess_[\w-]{1,124}$/.test(p.sessionId || '') || typeof p.clientMessageId !== 'string' || !p.clientMessageId ||
+        typeof p.content !== 'string' || !p.content.trim() || p.externalSessionId || p.attachments?.length ||
+        p.planningIntent || p.goalIntent || Object.keys(p.selections || {}).length)
+      throw new Error('桌面新建会话支持发送文字，并使用 CodeBuddy 当前模型');
+    if (this.creating || [...this.sessions.values()].some(session => session.dispatching))
+      throw new Error('请等待当前桌面操作结束');
+    this.creating = true;
+    try {
+      const cwd = await this.host.workspace(this.workspace);
+      if (!samePath(p.cwd, cwd)) throw new Error('请在 Agents Anywhere 选择已授权的项目：' + cwd);
+      const args = { sessionId: p.sessionId, runtimeId: p.runtimeId, cwd };
+      const content = p.content.trim();
+      const existing = this.sessions.get(p.sessionId);
+      if (existing) {
+        const turn = this.host.get(existing.journalKey);
+        if (existing.runtimeId === p.runtimeId && turn?.client === p.clientMessageId &&
+            turn.hash === hash(content) && (turn.confirmed || turn.arrived))
+          return { ...args, externalSessionId: existing.binding.id };
+        throw new Error('此请求已有桌面记录，请检查原会话');
+      }
+      const native = await this.host.newConversation(this.abort.signal);
+      if ([...this.sessions.values()].some(session => session.binding.id === native.id))
+        throw new Error('CodeBuddy 未创建新的独立会话');
+      await this.host.workspace(this.workspace);
+      const binding = { ...args, ...native };
+      const created = this.host.get('createdSessions') || [];
+      const journalKey = 'turn:' + p.sessionId;
+      const journal = { client: p.clientMessageId, hash: hash(content), after: 0,
+        done: false, arrived: false, sent: true, at: Date.now() };
+      if (this.abort.signal.aborted || this.host.get('desktopRuntime') !== p.runtimeId)
+        throw new Error('共享已停止');
+      await this.host.save(journalKey, journal);
+      await this.host.save('createdSessions', [...created, binding]);
+      try {
+        const active = await this.host.active();
+        if (this.abort.signal.aborted || this.host.get('desktopRuntime') !== p.runtimeId || active !== native.id)
+          throw new Error('CodeBuddy 当前会话已变化，请在桌面确认');
+        const result = await this.host.send(native.id, content);
+        if (result?.id !== native.id) throw new Error('CodeBuddy 未确认发送到新会话');
+        await this.host.save(journalKey, { ...journal, confirmed: true });
+      } finally { this.addSession(binding); }
+      return { ...args, externalSessionId: native.id };
+    } finally { this.creating = false; }
+  }
+}
+
+module.exports = { origin, serverOrigin, serverKey, serverSocket, post, Bridge, delay, samePath };

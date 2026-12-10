@@ -151,7 +151,7 @@ async function snapshot(dir, sessionId) {
   const conversation = (overview.conversations || []).find(row => row.id === path.basename(dir));
   const states = requests.map(r => r.state);
   const finished = ['complete', 'completed', 'failed', 'cancelled', 'canceled', 'interrupted'];
-  return { items, requests, modelId: conversation?.selectedModelId ||
+  return { items, requests, messageCount: index.messages?.length || 0, modelId: conversation?.selectedModelId ||
     conversation?.modelMap?.[conversation.chatMode || conversation.type],
   busy: states.some(state => !finished.includes(state)),
   waiting: states.some(state => ['waiting', 'waiting_approval', 'pending_user_input'].includes(state)) };

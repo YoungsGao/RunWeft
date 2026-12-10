@@ -1,87 +1,60 @@
 # 续栈 RunWeft
 
+**在工作电脑上开始编程，离开工位后，用手机或浏览器继续同一段 Agent 会话。** 工作目录、原生对话与执行进程留在工作电脑上。自托管的 Go 服务负责配对设备、派发操作和保存会话时间线（Timeline）。工作电脑上的 Python Connector 把不同 Agent 的输出、工具调用和审批转换成客户端能读的事件。
+
+[项目展示](https://youngsgao.github.io/RunWeft/) · [下载安装包](https://github.com/YoungsGao/RunWeft/releases/latest) · [部署手册](docs/deployment/release.md) · [连接工作电脑](connector/README.md) · [测试与现有局限](#测试与现有局限)
+
 [![CI](https://github.com/YoungsGao/RunWeft/actions/workflows/quality.yml/badge.svg)](https://github.com/YoungsGao/RunWeft/actions/workflows/quality.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](go.mod)
-[![文档站](https://img.shields.io/badge/文档站-在线-blue)](https://youngsgao.github.io/RunWeft/)
 
-在电脑上的 Claude Desktop 或 CodeBuddy CN 开始编程，离开工位后，从手机或浏览器继续**同一段对话**。续栈 RunWeft 提供自托管 Go 服务端和桌面会话接管能力，任务在原工作机上执行。
-
-[作品首页](https://youngsgao.github.io/RunWeft/) · [运行服务](#启动-go-后端) · [Connector](connector/README.md) · [CodeBuddy 桌面续聊](#codebuddy-桌面续聊) · [复现故障恢复](#故障恢复演示)
-
-在新服务器安装可直接下载 [Linux 或 Windows 部署包](https://github.com/YoungsGao/RunWeft/releases/latest)。工作电脑使用同版 Connector 和 CodeBuddy VSIX。安装、配对与手机访问见 [Release 部署手册](docs/deployment/release.md)。
-
-![一次真实 Codex 会话的 Timeline 回放，依次展示读文件、写入报告与最终回复](docs/demo/codex-replay.gif)
-
-## 我在 RunWeft 中实现了什么
-
-RunWeft 沿用 Agents Anywhere 的客户端协议，复用上游手机 App 和可选 Web 工作台。我的工作集中在 Go 服务端、派生 Connector 的会话同步，以及两个桌面应用的接管。下面是可以直接核对的实现与结果。[上游来源与许可](NOTICE)
-
-| 工作 | 实现与验证 |
-| --- | --- |
-| **重写 Go 服务端并验证断线恢复** | 将设备派发回执与消息 ID 关联，按游标补读持久化的 Timeline。在单实例 MySQL 受控实验中，3 次丢回执均只启动一次任务，3 次断线补读均与在线端一致。[逐次样本](docs/demo/recovery-sample.json) |
-| **接管 Claude Desktop 原有 Code 会话** | Windows Connector 核对原窗口与会话记录，将远端消息送回原对话，并同步模型、推理强度与权限模式。已在本机用两次真实写文件请求验证「批准本次」与「拒绝」。[使用说明](connector/README.md#接管-claude-desktop-的-code-会话) · [审批实现](connector/connector/runtimes/claude/desktop_approvals.py) |
-| **开发 CodeBuddy CN 桌面扩展** | 将选中的桌面对话绑定到设备，同步文字、思考过程和工具调用。设备凭据失效时可以给原设备重新配对，保留会话。桌面模型切换需要安装配套的本机补丁。[扩展与安装说明](integrations/codebuddy-desktop/README.md) |
-| **修复 Codex 运行中停止更新的问题** | 桌面实时连接中断后，允许 Connector 从已有会话历史补读运行中的消息。回归测试覆盖实时连接和历史补读之间的切换。[运行时实现](connector/connector/runtimes/codex/runtime.py) · [测试](connector/tests/test_codex_runtime.py) |
-
-## 能力概览
-
-| 能力 | 说明 |
-| --- | --- |
-| Go 服务端 | 用 Gin + GORM 重构上游服务端，保留客户端 API v2、设备认证、WebSocket、Timeline 与审批语义 |
-| RunWeft Connector | 仓库内置执行端（`connector/`），在本机执行任务并同步状态；支持 Codex、Claude、DSH、Pi、CodeBuddy Code 等 Runtime |
-| 断线恢复 | 回执丢失时按消息 ID 幂等重发；客户端断线后按游标补读，与持续在线端逐条一致 |
-| CodeBuddy 接入 | 手机或网页通过 ACP Runtime 新建 CodeBuddy Code 会话；桌面扩展把本机已有对话绑定到 RunWeft，在手机上接管续聊 |
-| 自托管部署 | Docker Compose 提供 Server、MySQL、Redis，可选 Caddy HTTPS 与 RabbitMQ |
-| 过程文档 | PRD 站点、零基础学习手册与技术文档，每个能力声明都附测试或实验记录 |
+![Codex 会话回放，Agent 读入 README、写出报告、读回文件并回复，远端逐步看到执行记录](docs/demo/codex-replay.gif)
 
 ## 架构
 
 ```mermaid
 flowchart LR
-  subgraph Clients["接入端"]
-    Phone["手机 App"]
-    Web["Web 工作台"]
+  U["手机 App / Web 工作台"] <-->|"API v2 / WebSocket"| S["Go 服务端 · Gin + GORM"]
+  S --- M[("MySQL · 会话、回执、Timeline")]
+  S --- R[("Redis · 租约、跨实例路由")]
+  S --- Q["可选 RabbitMQ · 统计、缩略图"]
+  subgraph W["工作电脑"]
+    C["Python Connector"] <-->|"SDK / Bridge / ACP"| A["Agent 与本机工作区"]
+    B["CodeBuddy 桌面扩展"] <--> I["CodeBuddy CN 原生对话"]
   end
-  Server["Go Server<br/>Gin · GORM"]
-  DB[("MySQL")]
-  Redis[("Redis")]
-  subgraph Workstation["工作电脑"]
-    Connector["RunWeft Connector<br/>connector/"]
-    CodeBuddy["CodeBuddy Code<br/>codebuddy --acp"]
-    Desktop["CodeBuddy 桌面扩展"]
-    Claude["Claude Desktop · Code 会话"]
-  end
-  Phone -->|"HTTPS / WSS"| Server
-  Web -->|"HTTPS / WSS"| Server
-  Server --> DB
-  Server --> Redis
-  Server <-->|"设备通道"| Connector
-  Server <-->|"设备通道"| Desktop
-  Connector --> CodeBuddy
-  Connector <-->|"Windows 原窗口与会话记录"| Claude
+  S <-->|"设备 RPC / 事件摄取"| C
+  S <-->|"独立设备连接"| B
 ```
 
-消息路径：接入端提交消息 → Go Server 校验权限并写入回执 → 派发到工作电脑上的 Connector 或桌面扩展 → Runtime 执行并回传事件 → Server 持久化到 MySQL 并推送实时更新。断线恢复演示的时序图见[技术文档](docs/backend/recovery-demo.md)。
+| 组件 | 它负责什么 | 实现入口 |
+| --- | --- | --- |
+| 手机 App 与 Web 工作台 | 登录、选择设备和项目、发消息、看实时输出，并按当前会话报告的能力显示模型、审批或中断。发行包使用配套的 Agents Anywhere 客户端，Web 静态导出可由 Go 托管。 | [Web 托管](internal/server/web.go) · [客户端与安装包](docs/deployment/release.md) |
+| Go 服务端 | 校验账号和设备归属，管理项目、Runtime 实例、会话创建与队列。提供计划与目标、文件与终端转发、模型渠道、会话分享及管理统计。 | [账号与配对](docs/backend/s01-s07.md) · [会话与时间线](docs/backend/s08-s13.md) · [执行与管理](docs/backend/s14-s24.md) |
+| Python Connector | 在工作机配对并主动连接 Server。发现已安装的 Runtime，校验配置、启停实例，分派设备 RPC，在本机处理目录、附件、Shell 与终端。 | [使用指南](connector/README.md) · [设备通道](connector/connector/server) · [本机操作](connector/connector/local) |
+| 桌面会话 | Claude Desktop 的 Code 会话由 Connector 接管。CodeBuddy CN 扩展自行配对，可以绑定当前对话，也可在用户明确授权的项目中新建桌面对话。 | [Claude Desktop](connector/README.md#接管-claude-desktop-的-code-会话) · [CodeBuddy 扩展](integrations/codebuddy-desktop/README.md) |
+| 部署与存储 | MySQL 保存可恢复的会话数据，附件写入文件卷。Redis 协调多个 Go 实例的设备连接。可选 Caddy 提供 HTTPS，可选 RabbitMQ 处理用量聚合与缩略图。 | [部署与备份](docs/backend/d01-d09.md) · [异步任务](docs/backend/e01-e02.md) |
 
-## 代码结构
+## 从手机发出一条消息之后
 
-```text
-cmd/agents-server        Go 服务端入口
-internal/server          HTTP/WebSocket、会话、Timeline、工作流与异步任务
-internal/devicechannel   设备连接、Redis 协调与在线观察
-connector/               RunWeft Connector：在工作电脑上执行任务的执行端
-integrations/            CodeBuddy 桌面续聊扩展
-docs/                    PRD 站点、学习手册、后端文档与演示素材
-scripts/lab              部署、验收与故障恢复实验脚本
-tests/                   需求站点与扩展的测试
-```
+1. **读取会话。** 客户端用账号凭据读取会话快照，记下 `eventCursor`，领取一次性 WebSocket 票据来订阅更新。会话列表、消息历史和实时审批有各自的读取入口。[快照与订阅](internal/server/streams.go)
+2. **登记发送。** 客户端带稳定的 `clientMessageId` 请求 `POST /api/v2/sessions/{id}/runtime/messages`。Go 验证归属，在 MySQL 事务中写操作回执并占用本轮执行位置，再通过设备 WebSocket 派发。已有任务时按排队策略处理。[发送与队列](internal/server/queue.go)
+3. **本机执行。** Connector 把请求交给绑定的 Runtime 实例。Codex 与 Claude 走各自 SDK，DSH 走 Bridge，Pi、CodeBuddy Code、Hermes 等走 ACP。适配器维护平台会话与原生会话的对应关系，将消息、工具调用、执行状态和可回答的审批转换成协议事件。[运行时协议](connector/connector/runtime_protocol) · [适配器](connector/connector/runtimes)
+4. **回到屏幕。** Connector 通过摄取接口或设备通知回传变化。Go 按条目标识与修订号更新 Timeline，事务提交后通知订阅者。前端把后续修订应用到同一条输出。消息送达看操作回执，执行结束看 Runtime 的回合状态。[Timeline](internal/server/timeline.go) · [审批与输入](internal/server/interactions.go)
 
-## 服务端做了什么
+## Connector 怎样管理工作电脑
 
-- **回复丢了，怎样知道任务有没有启动？** 服务端把消息 ID 与操作回执关联。设备收到消息但确认包丢失时，再次提交同一条消息会查询原操作。设备上报执行记录后，服务端可以确认结果。在仓库记录的三次受控实验里，每次只派发了一次任务。
-- **网页断线，怎样补齐错过的输出？** Go 服务端将 Timeline 持久化到 MySQL。客户端重连时按游标补读，然后继续接收 WebSocket 更新。三次本地实验中，重连端每次都补回两条变化，最终记录与持续在线的客户端一致。[实验条件和逐次结果](docs/backend/recovery-demo.md)
-- **怎样在另一台机器上复现？** Docker Compose 提供 Go、MySQL 和 Redis 环境，仓库附有设备配对、备份恢复及验证脚本。[部署与验收](docs/backend/d01-d09.md)
+- **设备与实例。** 配对码由已登录账号认领，Connector 用设备凭据换取访问令牌。同一系统用户的启动记录防止两个 Connector 同时接管工作机。一个设备可以运行多个实例，服务端分别记录 Runtime 类型与实例 ID。[配对与进程管理](connector/README.md)
+- **运行时差异。** Codex 能结合桌面实时连接与本机会话历史补读。Claude 支持 SDK 会话，并在指定 Windows 桌面版本上提供原窗口接管。通用 ACP 引擎处理工作区准备、创建、交互和恢复，各 Agent 的启动命令与能力由各自的 profile 定义。[Codex](connector/connector/runtimes/codex) · [Claude](connector/connector/runtimes/claude) · [ACP](connector/connector/runtimes/acp)
+- **同步与恢复。** Connector 按设备和实例保存同步状态。历史扫描比较条目指纹，摄取成功才提交相应检查点。ACP 另用本机 SQLite 保存操作、会话绑定和待发送通知，创建状态改变时推进修订号，供服务端轮询时识别新结果。[同步存储](connector/connector/server/sync_state.py) · [ACP 持久化](connector/connector/runtimes/acp/infrastructure/persistence.py)
+
+## 关键设计取舍与异常处理
+
+| 场景 | 处理方式与代价 |
+| --- | --- |
+| 同一项目要在桌面和手机之间续聊 | Agent 在拥有源码、工具和原生历史的工作机上执行，服务端负责授权与协调。继续执行依赖工作机在线，已同步的历史可从服务器读取。 |
+| 设备已接单，回执丢失 | Go 返回 `outcome_unknown` 并保留操作记录。用同一消息 ID 和内容重试时，服务端查找设备上报的执行证据。证据尚未到达时保持待确认，避免第二次派发。[回执时序](docs/backend/recovery-demo.md) |
+| 浏览器断线或积压过多 | 从保存的游标请求事件差量。若游标跨过重置点或差量超限，服务端返回 `snapshotRequired`，客户端重取快照后接续。持久化 Timeline 增加数据库写入，也使页面能恢复。[事件补读](internal/server/streams.go) |
+| 多实例遇到旧设备连接 | Redis 租约确定当前连接属于哪个 Go 实例，续约及释放核对连接令牌。MySQL 保存回执和历史。启用跨实例设备路由后，Redis 也成为就绪检查的依赖。[设备协调](internal/devicechannel/redis.go) |
+| 桌面焦点改变或凭据失效 | Claude 核对原窗口与审批内容后才响应。CodeBuddy 校验工作区和原生对话 ID，凭据被拒绝后停止重连，用户可为原设备重新配对，继续使用已有会话。[桌面操作指南](integrations/codebuddy-desktop/README.md) |
 
 ## 启动 Go 后端
 
@@ -117,23 +90,34 @@ macOS/Linux 步骤相同。设备上线后，在网页设备页添加要使用�
 
 ## CodeBuddy 桌面续聊
 
-手机远程使用 CodeBuddy 有两种方式：
+| 想做的事 | 在工作电脑上准备 |
+| --- | --- |
+| 通过 ACP 使用 CodeBuddy Code | 安装并登录本机 CLI，在设备页添加 CodeBuddy Code，Connector 通过 `codebuddy --acp` 启动。[CLI 接入](docs/backend/codebuddy.md) |
+| 从手机新建 CodeBuddy CN 桌面对话 | 安装本仓库桌面扩展，在 IDE 中为受信任的项目启用远程新建。从客户端选择该设备、Runtime 和项目，首条文本使用桌面当前模型。[远程新建](integrations/codebuddy-desktop/README.md#从-agents-anywhere-新建桌面会话) |
+| 继续已有桌面对话 | 在 IDE 中共享该对话，再从客户端接管。扩展轮询原生历史，同步可见文字、推理与工具条目。审批和中断在电脑上处理。[绑定与重新配对](integrations/codebuddy-desktop/README.md#接入已有桌面对话) |
 
-1. **新建会话**：从网页或手机选择工作电脑上的 CodeBuddy Runtime，Connector 用 `codebuddy --acp` 启动 CodeBuddy Code。安装、登录与配对步骤见 [CodeBuddy 远程使用指南](docs/backend/codebuddy.md)。
-2. **接管已有对话**：安装 [CodeBuddy 桌面续聊扩展](integrations/codebuddy-desktop/README.md)，把 CodeBuddy CN 桌面对话绑定到本机 RunWeft。手机可以继续这条对话，工具审批留在电脑上完成。扩展同步可见文字、思考过程与工具调用，运行中的回复会以准实时方式更新，支持原生模型切换，并以 VSIX 形式离线安装。
+远程新建已进入 `main` 的扩展源码（0.2.3）。使用 v0.2.0 服务端发行包时，其中附带的 VSIX 为 0.2.2。需要远程新建时按[扩展打包步骤](integrations/codebuddy-desktop/README.md#从源码安装)安装对应源码版本。
 
 ## 故障恢复演示
 
-复现 Connector 丢回执和客户端断线补读。实验运行独立的 MySQL 和 Go 测试容器。输出包括重复启动次数、补读结果和恢复耗时。
-
-```powershell
+```sh
 python scripts/lab/recovery_demo.py --runs 3
 ```
 
-- [真实 Codex 执行回放](docs/demo/codex-replay.gif)
-- [自动实验的逐次结果](docs/demo/recovery-sample.json)
-- [技术文档与接口时序图](docs/backend/recovery-demo.md)
-- [零基础学习文档与动手练习](docs/learning/recovery-demo.md)
+脚本使用独立的 Docker Compose 项目。在已归档的单实例 Go、MySQL 8.4.8、受控 Connector 实验中，三次丢回执各触发一次执行，重复启动为零。三次断线各补回两条 Timeline 变化，最终记录均与持续在线端一致，随后继续接收实时事件。实验关闭 Redis，模型调用次数为零。[逐次样本](docs/demo/recovery-sample.json) · [实验条件与断言](docs/backend/recovery-demo.md)
+
+## 测试与现有局限
+
+| 验证对象 | 怎样验证 |
+| --- | --- |
+| Go 服务与真实依赖 | GitHub Actions 配置 MySQL、Redis、RabbitMQ，运行 `go vet ./...` 和 `go test -race -count=1 ./...`。部署作业另验 HTTPS、冻结协议、附件和恢复至新 Compose 项目。[CI 配置](.github/workflows/quality.yml) |
+| 仓库内 Connector | 在 `connector/` 运行 `uv sync --locked`，再运行 `uv run pytest -q tests/test_acp_preparation_failure.py tests/test_ingest_recovery.py`，核对启动失败、创建修订与摄取失败后的恢复。[测试目录](connector/tests) |
+| 桌面扩展与需求页面 | 仓库根目录运行 `npm ci --prefix integrations/codebuddy-desktop` 和 `npm test`。覆盖授权目录、原生对话绑定、重复请求、部分历史、页面筛选及深链接。[扩展测试](integrations/codebuddy-desktop/bridge.test.js) · [页面测试](tests/requirements.test.mjs) |
+| Timeline 分页负载 | k6 方法在隔离实例分别写入并读回 20 个会话，每个 100 条 1 KiB 消息，再比较读取 50 条历史的延迟和错误率。仓库提供脚本和判定阈值，容量结论需要实际测量。[压测步骤](docs/backend/benchmark.md) |
+
+**兼容范围。** 客户端协议以冻结的上游快照为基线，跨版本与真机组合仍需逐项联调。Claude Desktop 接管适配 Windows 版 1.18286.0，要求桌面解锁、原会话打开。CodeBuddy 桌面适配 CN 1.106.1 与 coding-copilot 3.10.0，历史文件约每 1.2 秒轮询一次，格式随 IDE 版本变化。扩展的远程新建仅接受已授权项目中的文本首条消息。[Connector 限制](connector/README.md) · [扩展支持表](integrations/codebuddy-desktop/README.md)
+
+**部署范围。** 多实例部署时，终端客户端与工作机的 relay 回调需落在同一 Go 实例。单实例恢复实验的样本量和网络条件也限制了可推广的结论。[终端与多实例](docs/backend/s14-s24.md) · [实验范围](docs/backend/recovery-demo.md)
 
 ## 技术文档
 
@@ -159,8 +143,8 @@ python scripts/lab/recovery_demo.py --runs 3
 需要 Node.js 20 或更新版本运行本地开发工具：
 
 ```sh
+npm ci --prefix integrations/codebuddy-desktop
 npm run dev
-npm test
 ```
 
 在 `http://127.0.0.1:4173/` 浏览作品首页，通过「技术文档」进入可搜索的需求与架构说明。
@@ -172,19 +156,7 @@ npm run sync
 npm test
 ```
 
-GitHub Pages 使用 `main` 分支根目录发布，`.nojekyll` 保留 ES module 与静态数据。所有资源均为相对路径，不依赖外部字体、CDN 或 API。
-
-## 实施阶段
-
-| 阶段 | 内容 | 状态 |
-| --- | --- | --- |
-| M0 · 原版基线 | 同一部手机连上原 Server，能操作原 Connector；记录 Pi 的依赖与基线差异 | 已记录 |
-| M1 · Go Server 可用版 | 手机通过 Go Server 续聊、查看输出；重启后历史可读，重复摄取可验证 | 已实现 |
-| M2 · Pi Python 接入 | 原手机和 Web 可在 Go Server 选择 Pi；其他原版 Runtime 仍可照常使用 | 已实现 |
-| M3 · 工作区与故障恢复 | 两个账号隔离测试，重建容器并恢复一次真实会话 | 已实现 |
-| M4 · 服务端兼容覆盖 | 每项服务端支持声明有客户端或协议测试记录 | 推进中 |
-| M5 · MQ 学习增强 | 重复投递与失败重试可恢复 | 已实现 |
-| CodeBuddy 桌面续聊 | 绑定本机已有 CodeBuddy 对话，在手机上接管续聊 | 联调通过 |
+GitHub Pages 使用 `main` 分支根目录发布，`.nojekyll` 保留 ES module 与静态数据。页面样式、脚本和演示素材随仓库发布。
 
 ## 实现范围与来源
 

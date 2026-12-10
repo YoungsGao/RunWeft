@@ -198,7 +198,7 @@ class SessionService:
                             "message": "准备执行者已退出，首条消息未提交，请重新准备。",
                         },
                     )
-                    self.store.put("creation", recovered["operation_id"], recovered)
+                    self.store.put_creation(recovered)
             for row in self.store.values("creation"):
                 if row["phase"] not in {"accepted", "rejected", "cancelled", "failed"}:
                     prompt = (
@@ -227,7 +227,7 @@ class SessionService:
                             if prompt
                             else None,
                         )
-                    self.store.put("creation", row["operation_id"], row)
+                    self.store.put_creation(row)
             for row in self.store.values("interaction"):
                 if row["status"] == "open":
                     row.update(status="cancelled", revision=row["revision"] + 1)
@@ -555,7 +555,7 @@ class SessionService:
             foreground="idle",
         )
         with self.store.transaction():
-            self.store.put("creation", operation_id, asdict(operation))
+            self.store.put_creation(asdict(operation))
             preparation.update(phase="consumed", revision=preparation["revision"] + 1)
             self.store.put("preparation", preparation_id, preparation)
             self.store.put(
@@ -587,7 +587,7 @@ class SessionService:
                 with self.store.transaction():
                     row = self.store.require("creation", values["createOperationId"])
                     row.update(agent_session_created=True, phase="submitting")
-                    self.store.put("creation", row["operation_id"], row)
+                    self.store.put_creation(row)
                     binding = self._binding(
                         self.store.require("binding", values["sessionId"])
                     )
@@ -635,7 +635,7 @@ class SessionService:
                         "message": "配置或提交尚未完成，请查询操作。",
                     },
                 )
-                self.store.put("creation", row["operation_id"], row)
+                self.store.put_creation(row)
                 binding = self._binding(
                     self.store.require("binding", values["sessionId"])
                 )
@@ -647,7 +647,7 @@ class SessionService:
         row = self.store.require("creation", key)
         return {
             "createOperationId": key,
-            "revision": row.get("revision", 1),
+            "revision": self.store.creation_revision(row),
             "platformSessionId": row["session_id"],
             "phase": row["phase"],
             "platformSessionCreated": row["platform_session_created"],
@@ -829,7 +829,7 @@ class SessionService:
                         message_accepted=operation.message_accepted,
                         **({"failure": operation.failure} if operation.failure else {}),
                     )
-                    self.store.put("creation", creation_id, row)
+                    self.store.put_creation(row)
                 current = self._binding(self.store.require("binding", session_id))
                 if (
                     current.connection_generation == context["generation"]
@@ -938,9 +938,7 @@ class SessionService:
                                 phase="accepted" if accepted else "rejected",
                                 message_accepted=accepted,
                             )
-                            self.store.put(
-                                "creation", creation["operation_id"], creation
-                            )
+                            self.store.put_creation(creation)
                 return
             if update.get("sessionUpdate") in {"usage_update", "session_info_update", "compaction_update", "available_commands_update"}:
                 key = context["sessionId"]
