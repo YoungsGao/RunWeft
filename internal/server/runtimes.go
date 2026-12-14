@@ -68,6 +68,7 @@ type runtimeInstance struct {
 }
 
 func (s *Server) registerRuntimeRoutes(group *gin.RouterGroup) {
+	s.registerAPRoutes(group)
 	group.GET("/:id/runtime-types", s.runtimeInventory(true, false))
 	group.POST("/:id/runtime-types/discover", s.runtimeInventory(true, true))
 	group.GET("/:id/runtimes", s.runtimeInventory(false, false))

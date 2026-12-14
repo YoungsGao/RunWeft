@@ -154,7 +154,7 @@ func (s *Server) ingestTimeline(ctx context.Context, connector string, item noti
 		}
 	}
 	var row session
-	var changed, wholeReset bool
+	var changed, wholeReset, deliveryChanged bool
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
 		row, err = resolveSession(tx, connector, p.sessionIdentity, true)
@@ -188,8 +188,16 @@ func (s *Server) ingestTimeline(ctx context.Context, connector string, item noti
 				return err
 			}
 		}
-		changed, wholeReset, err = writeTimeline(tx, &row, items, span, p.Complete, item.Method == "timeline.sync", observed)
-		return err
+		changed, wholeReset, err = writeTimeline(tx, &row, items, span, p.Complete, item.Method == "timeline.sync", observed, &deliveryChanged)
+		if err != nil {
+			return err
+		}
+		if deliveryChanged {
+			if err := touchDeliveryRevision(tx, row.ID); err != nil {
+				return err
+			}
+		}
+		return projectAPState(tx, row, items)
 	})
 	switch {
 	case errors.Is(err, errTimelineOrder):
@@ -198,11 +206,14 @@ func (s *Server) ingestTimeline(ctx context.Context, connector string, item noti
 		return sessionIngestError(item.Method, err)
 	case changed:
 		s.streams.timelineChanged(row, wholeReset)
+		if deliveryChanged {
+			s.publishQueue(ctx, row)
+		}
 	}
 	return nil
 }
 
-func writeTimeline(tx *gorm.DB, row *session, items []incomingItem, span *snapshotRange, complete, sync bool, observed *time.Time) (bool, bool, error) {
+func writeTimeline(tx *gorm.DB, row *session, items []incomingItem, span *snapshotRange, complete, sync bool, observed *time.Time, deliveryChanged *bool) (bool, bool, error) {
 	replace := complete || span != nil
 	var highest *int32
 	if err := tx.Model(&timelineItem{}).Where("session_id = ? AND deleted = FALSE", row.ID).
@@ -310,6 +321,13 @@ func writeTimeline(tx *gorm.DB, row *session, items []incomingItem, span *snapsh
 		}
 		if err != nil {
 			return false, false, err
+		}
+		if !identical && next.Source.ClientMessageID != nil {
+			started, err := observeDelivery(tx, *row, next)
+			if err != nil {
+				return false, false, err
+			}
+			*deliveryChanged = *deliveryChanged || started
 		}
 		reset = reset || moved
 		if highest == nil || order > *highest {

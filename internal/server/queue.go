@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/YoungsGao/agents-anywhere-go/internal/devicechannel"
+	"github.com/YoungsGao/agents-anywhere-go/internal/runtimes"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -20,10 +21,11 @@ type attachmentRef struct {
 	FileID string `json:"fileId"`
 }
 type turnInput struct {
-	Content     string          `json:"content"`
-	Attachments []attachmentRef `json:"attachments"`
-	ClientID    string          `json:"clientMessageId"`
-	Queue       string          `json:"queue"`
+	Content        string          `json:"content"`
+	Attachments    []attachmentRef `json:"attachments"`
+	ClientID       string          `json:"clientMessageId"`
+	ExpectedTurnID string          `json:"expectedTurnId"`
+	Queue          string          `json:"queue"`
 }
 
 type queueState struct {
@@ -59,6 +61,7 @@ type runClaim struct {
 func (s *Server) registerQueueRoutes(g *gin.RouterGroup) {
 	g.POST("/:session/runtime/messages", s.sendMessage)
 	g.POST("/:session/runtime/interrupt", s.interruptSession)
+	g.POST("/:session/runtime/open-owner", s.openCodexOwner)
 	g.POST("/:session/runtime/steer", s.steerSession)
 	g.GET("/:session/runtime/queue", s.getQueue)
 	g.DELETE("/:session/runtime/queue", s.changeQueue("clear"))
@@ -109,7 +112,8 @@ func (s *Server) queueView(db *gorm.DB, row session) (gin.H, error) {
 	if err != nil {
 		return nil, err
 	}
-	return queueBody(row, qs, msgs), nil
+	view := queueBody(row, qs, msgs)
+	return view, includeDeliveries(db, row, view)
 }
 
 func (s *Server) getQueue(c *gin.Context) {
@@ -199,6 +203,16 @@ func (s *Server) supportedToQueue(c *gin.Context, row session, peer *devicechann
 	return false
 }
 
+func acceptsDirectMessage(runtimeType, status string) bool {
+	if status == "idle" || status == "error" {
+		return true
+	}
+	// Agent Platform accepts text to resume a paused workflow. For other
+	// runtimes, an approval still has to be answered through its own notice.
+	_, platform := runtimes.APDisplayName(runtimeType)
+	return platform && status == "waiting_approval"
+}
+
 func (s *Server) sendMessage(c *gin.Context) {
 	var input turnInput
 	if !jsonBody(c, &input) {
@@ -253,7 +267,14 @@ func (s *Server) sendMessage(c *gin.Context) {
 	if !s.resourceResult(c, err, "session") {
 		return
 	}
-	busy := status != "idle" && status != "error"
+	if row.RuntimeType == "codex" && len(input.Attachments) > 0 && objectValue(s.currentLive(row).state["metadata"])["externalTextOnly"] == true {
+		fail(c, 409, gin.H{"code": "external_writer", "message": "原窗口控制中，仅支持纯文本。"})
+		return
+	}
+	busy := !acceptsDirectMessage(row.RuntimeType, status)
+	if row.RuntimeType == "codex" && input.Queue == "interrupt" && busy && !s.requireTurnCapability(c, row, peer, "session.interrupt", &input.ExpectedTurnID) {
+		return
+	}
 	if busy || len(items) > 0 {
 		if input.Queue != "auto" && input.Queue != "interrupt" {
 			err := problem(409, "", "session is "+status)
@@ -331,9 +352,10 @@ func (s *Server) startTurnClaim(tx *gorm.DB, row session, input turnInput, fromQ
 	claim := runClaim{SessionID: row.ID, ClientID: input.ClientID, Status: "pending", StartedAt: now, StartSeq: actual.Sequence, UpdatedAt: now}
 	if err := tx.Create(&claim).Error; duplicate(err) {
 		return receipt, false, problem(409, "session_busy", "a turn is still running or its outcome is unknown")
-	} else {
+	} else if err != nil {
 		return receipt, false, err
 	}
+	return receipt, false, beginDelivery(tx, row, input)
 }
 
 func (s *Server) dispatchTurnHTTP(c *gin.Context, row session, peer *devicechannel.Peer, input turnInput) {
@@ -359,12 +381,35 @@ func (s *Server) dispatchTurnHTTP(c *gin.Context, row session, peer *devicechann
 		return
 	}
 	result, rpcErr := s.sessionRPC(ctx, row, peer, "session.send_message", params)
-	if rpcErr == nil && result["ok"] != false {
-		result["delivery"], result["clientMessageId"] = "sent", input.ClientID
+	status, body := messageResult(row.RuntimeType, input.ClientID, result, rpcErr)
+	if err := s.finishTurn(ctx, row, input.ClientID, receipt, status, body); err != nil {
+		fail(c, 503, gin.H{"code": "outcome_unknown", "message": "Delivery receipt unavailable. Check the session before retrying."})
+		return
 	}
-	status, body := runResult(result, rpcErr)
-	s.finishTurn(ctx, row, input.ClientID, receipt, status, body, rpcErr)
+	if row.RuntimeType == "codex" {
+		s.publishQueue(ctx, row)
+	}
 	c.JSON(status, body)
+}
+
+// Both synchronous sends and queue workers persist the same delivery receipt.
+func messageResult(runtimeType, clientID string, result map[string]any, rpcErr error) (int, gin.H) {
+	if result == nil && rpcErr == nil {
+		rpcErr = errors.New("missing message receipt")
+	}
+	if rpcErr == nil && result["ok"] != false {
+		result["delivery"], result["clientMessageId"] = "sent", clientID
+		if runtimeType == "codex" && jsonText(result["nativeQueueId"]) != "" {
+			result["delivery"] = "native_queued"
+		}
+	}
+	if runtimeType == "codex" && result != nil && result["ok"] == false {
+		switch jsonText(result["code"]) {
+		case "native_queue_unconfirmed", "outcome_unknown":
+			return runResult(nil, errors.New("delivery unconfirmed"))
+		}
+	}
+	return runResult(result, rpcErr)
 }
 
 func runResult(result map[string]any, rpcErr error) (int, gin.H) {
@@ -431,25 +476,39 @@ func (s *Server) reconcileTurnClaim(parent context.Context, row session) {
 	})
 }
 
-func (s *Server) finishTurn(parent context.Context, row session, clientID string, receipt operationReceipt, code int, body gin.H, rpcErr error) {
+func (s *Server) finishTurn(parent context.Context, row session, clientID string, receipt operationReceipt, code int, body gin.H) error {
 	ctx, cancel := writeDetached(parent)
 	defer cancel()
-	_ = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := lockSession(tx, row); err != nil {
+			return err
+		}
 		if code != 503 {
 			if err := saveOperation(tx, &receipt, code, body); err != nil {
 				return err
 			}
+		}
+		if err := finishDelivery(tx, row, clientID, code, body); err != nil {
+			return err
 		}
 		claim := tx.Model(&runClaim{}).Where("session_id = ? AND client_id = ?", row.ID, clientID)
 		if code != 200 && code != 503 {
 			return claim.Delete(&runClaim{}).Error
 		}
 		status := "accepted"
-		if rpcErr != nil {
+		if code == 503 {
 			status = "unknown"
 		}
 		var turnID any
 		result, _ := body["result"].(map[string]any)
+		// A native queue receipt only transfers delivery to the desktop owner.
+		// There may be no turn/end event until that owner opens the submission.
+		if code == 200 && result["delivery"] == "native_queued" {
+			if err := s.recordUsage(tx, row, "message_sent", clientID, ""); err != nil {
+				return err
+			}
+			return claim.Delete(&runClaim{}).Error
+		}
 		if id := jsonText(result["turnId"]); id != "" && len(id) <= 190 {
 			turnID = id
 		}
@@ -461,6 +520,7 @@ func (s *Server) finishTurn(parent context.Context, row session, clientID string
 		}
 		return nil
 	})
+	return err
 }
 
 func (s *Server) turnParams(ctx context.Context, row session, input turnInput) (map[string]any, error) {
@@ -479,16 +539,68 @@ func (s *Server) turnParams(ctx context.Context, row session, input turnInput) (
 	return params, nil
 }
 
+// Opening the original desktop window is navigation, never an interrupt.
+// The client cannot supply an arbitrary command, URL or destination thread.
+func (s *Server) openCodexOwner(c *gin.Context) {
+	row, ok := s.loadSession(c)
+	if !ok {
+		return
+	}
+	if row.RuntimeType != "codex" || !row.Takeover || row.ArchivedAt != nil || ptrText(row.ExternalSessionID) == "" {
+		fail(c, 409, "Codex desktop handoff unavailable")
+		return
+	}
+	var input struct {
+		Expected string `json:"expectedTurnId"`
+	}
+	if !jsonBody(c, &input) {
+		return
+	}
+	peer := s.hub.OnlinePeer(row.ConnectorID)
+	caps, err := s.fetchCapabilities(c.Request.Context(), row, peer)
+	if err != nil {
+		rpcFailure(c, err, "capabilities")
+		return
+	}
+	control := objectValue(objectValue(caps["metadata"])["control"])
+	if input.Expected == "" || controlTurn(caps) != input.Expected || jsonText(control["owner"]) != "external" ||
+		jsonText(control["threadId"]) != ptrText(row.ExternalSessionID) || control["interrupt"] != false {
+		fail(c, 409, gin.H{"code": "turn_changed", "message": "回合或控制窗口已变化，请刷新后再操作。"})
+		return
+	}
+	params := sessionParams(row)
+	params["command"] = "open-in-codex-app"
+	result, err := s.sessionRPC(c.Request.Context(), row, peer, "session.command.execute", params)
+	if err != nil || result["ok"] == false {
+		status, body := runResult(result, err)
+		c.JSON(status, body)
+		return
+	}
+	if result["ok"] != true || jsonText(result["command"]) != "open-in-codex-app" {
+		fail(c, 502, "Codex desktop did not confirm navigation")
+		return
+	}
+	c.Status(204)
+}
+
 func (s *Server) interruptSession(c *gin.Context) {
 	row, ok := s.loadSession(c)
 	if !ok {
 		return
 	}
 	peer := s.hub.OnlinePeer(row.ConnectorID)
-	if !s.requireCapability(c, row, peer, "session.interrupt") {
+	var input turnInput
+	if c.Request.ContentLength != 0 && !jsonBody(c, &input) {
 		return
 	}
-	result, err := s.sessionRPC(c.Request.Context(), row, peer, "session.interrupt", sessionParams(row))
+	if !s.requireTurnCapability(c, row, peer, "session.interrupt", &input.ExpectedTurnID) {
+		return
+	}
+	params := sessionParams(row)
+	if row.RuntimeType == "codex" && input.ExpectedTurnID != "" {
+		params["expectedTurnId"] = input.ExpectedTurnID
+	}
+	result, err := s.sessionRPC(c.Request.Context(), row, peer, "session.interrupt", params)
 	status, body := runResult(result, err)
 	c.JSON(status, body)
 }
@@ -507,13 +619,16 @@ func (s *Server) steerSession(c *gin.Context) {
 		return
 	}
 	peer := s.hub.OnlinePeer(row.ConnectorID)
-	if !s.requireCapability(c, row, peer, "session.steer") {
+	if !s.requireTurnCapability(c, row, peer, "session.steer", &input.ExpectedTurnID) {
 		return
 	}
 	params, err := s.turnParams(c.Request.Context(), row, input)
 	if err != nil {
 		s.operationError(c, err, "attachment")
 		return
+	}
+	if row.RuntimeType == "codex" && input.ExpectedTurnID != "" {
+		params["expectedTurnId"] = input.ExpectedTurnID
 	}
 	delete(params, "cwd")
 	result, err := s.sessionRPC(c.Request.Context(), row, peer, "session.steer", params)
@@ -554,7 +669,7 @@ func (s *Server) enqueueMessage(c *gin.Context, row session, peer *devicechannel
 			}
 			where = queuedBody(row, item, index+1)
 			queue = queueBody(row, qs, items)
-			return nil
+			return includeDeliveries(tx, row, queue)
 		}
 		if len(items) >= maxQueue {
 			return problem(409, "queue_full", "session queue is full")
@@ -583,7 +698,7 @@ func (s *Server) enqueueMessage(c *gin.Context, row session, peer *devicechannel
 		where = queuedBody(row, item, position+1)
 		queue = queueBody(row, qs, items)
 		created = true
-		return nil
+		return includeDeliveries(tx, row, queue)
 	})
 	if err != nil {
 		s.operationError(c, err, "session")
@@ -592,7 +707,7 @@ func (s *Server) enqueueMessage(c *gin.Context, row session, peer *devicechannel
 	if created {
 		s.streams.liveChanged(row, "runtime.queue.updated", gin.H{"queue": queue})
 		if busy && input.Queue == "interrupt" {
-			s.interruptForQueue(row, peer)
+			s.interruptForQueue(row, peer, input.ExpectedTurnID)
 		}
 		s.wakeQueue(row.ID)
 	}
@@ -636,7 +751,15 @@ func (s *Server) changeQueue(action string) gin.HandlerFunc {
 		}
 		ctx := c.Request.Context()
 		var editFiles []byte
+		var target turnInput
 		switch action {
+		case "now":
+			if c.Request.ContentLength != 0 && !jsonBody(c, &target) {
+				return
+			}
+			if row.RuntimeType == "codex" && target.ExpectedTurnID != "" && !s.requireTurnCapability(c, row, s.hub.OnlinePeer(row.ConnectorID), "session.interrupt", &target.ExpectedTurnID) {
+				return
+			}
 		case "reorder":
 			if !jsonBody(c, &order) {
 				return
@@ -722,11 +845,14 @@ func (s *Server) changeQueue(action string) gin.HandlerFunc {
 					return err
 				}
 			case "retry", "now":
-				if s.sentInTimeline(tx, row.ID, item.ClientID) {
+				if deliveryConfirmed(tx, row.ID, item.ClientID) || s.sentInTimeline(tx, row.ID, item.ClientID) {
 					return problem(409, "message_already_delivered", "message already appears on the Timeline")
 				}
 				if ptrText(item.ErrorCode) == "queue_dispatch_unknown" {
 					return problem(409, "queue_dispatch_unknown", "delivery is still unconfirmed. Check the Timeline before proceeding")
+				}
+				if err := tx.Where("session_id=? AND client_id=? AND status='failed'", row.ID, item.ClientID).Delete(&messageDelivery{}).Error; err != nil {
+					return err
 				}
 				if err := tx.Where("scope_key = ? AND operation_id = ?", digest("turn:"+row.ID), item.ClientID).Delete(&operationReceipt{}).Error; err != nil {
 					return err
@@ -763,7 +889,7 @@ func (s *Server) changeQueue(action string) gin.HandlerFunc {
 		}
 		s.streams.liveChanged(row, "runtime.queue.updated", gin.H{"queue": view})
 		if action == "now" {
-			s.interruptForQueue(row, s.hub.OnlinePeer(row.ConnectorID))
+			s.interruptForQueue(row, s.hub.OnlinePeer(row.ConnectorID), target.ExpectedTurnID)
 		}
 		s.wakeQueue(row.ID)
 		c.JSON(200, view)
@@ -788,7 +914,7 @@ func reorderQueue(items []queuedMessage, ids []string) ([]queuedMessage, error) 
 	return result, nil
 }
 
-func (s *Server) interruptForQueue(row session, peer *devicechannel.Peer) {
+func (s *Server) interruptForQueue(row session, peer *devicechannel.Peer, expected string) {
 	if peer == nil {
 		return
 	}
@@ -803,7 +929,16 @@ func (s *Server) interruptForQueue(row session, peer *devicechannel.Peer) {
 			}
 			for _, cap := range s.effectiveCapabilities(row, caps)["capabilities"].([]map[string]any) {
 				if cap["capabilityId"] == "session.interrupt" && flag(cap, "supported") && flag(cap, "available") && flag(cap, "allowed") {
-					_, _ = s.sessionRPC(ctx, row, peer, "session.interrupt", sessionParams(row))
+					params := sessionParams(row)
+					if row.RuntimeType == "codex" {
+						if controlTurn(caps) != expected {
+							return
+						}
+						if expected != "" {
+							params["expectedTurnId"] = expected
+						}
+					}
+					_, _ = s.sessionRPC(ctx, row, peer, "session.interrupt", params)
 					return
 				}
 			}

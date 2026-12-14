@@ -57,6 +57,7 @@ type Server struct {
 	deviceLocks       [64]sync.Mutex
 	settingsLocks     [64]sync.Mutex
 	runtimeLocks      [64]sync.Mutex
+	teamWake          chan string
 	streams           *streamHub
 	live              *liveCache
 	runtimeReconciled sync.Map
@@ -82,6 +83,7 @@ type Server struct {
 	diagnostics       *diagnostics
 	notificationBytes atomic.Int64
 	ingestSlots       chan struct{}
+	apCreateSlots     chan struct{}
 }
 
 func New(ctx context.Context, db *gorm.DB, config Config, log *slog.Logger) (*Server, error) {
@@ -103,13 +105,15 @@ func New(ctx context.Context, db *gorm.DB, config Config, log *slog.Logger) (*Se
 	}
 	s := &Server{
 		db: db, config: config, log: log, hub: devicechannel.New(),
-		instanceID:  randomToken("go_", 12),
-		startedAt:   clock(),
-		setupExpiry: clock().Add(30 * time.Minute),
-		streams:     newStreamHub(),
-		live:        newLiveCache(),
-		drainDone:   make(chan struct{}),
-		ingestSlots: make(chan struct{}, 8),
+		instanceID:    randomToken("go_", 12),
+		startedAt:     clock(),
+		setupExpiry:   clock().Add(30 * time.Minute),
+		teamWake:      make(chan string, 256),
+		streams:       newStreamHub(),
+		live:          newLiveCache(),
+		drainDone:     make(chan struct{}),
+		ingestSlots:   make(chan struct{}, 8),
+		apCreateSlots: make(chan struct{}, 16),
 	}
 	var count int64
 	if err := db.WithContext(ctx).Model(&user{}).Count(&count).Error; err != nil {
@@ -148,6 +152,7 @@ func New(ctx context.Context, db *gorm.DB, config Config, log *slog.Logger) (*Se
 	s.router = s.routes()
 	s.queueSlots = make(chan struct{}, 16)
 	s.modelSlots = make(chan struct{}, 4)
+	s.startWorker(s.sweepTeams)
 	s.startWorker(s.sweepQueues)
 	s.startWorker(s.sweepFiles)
 	s.startWorker(s.sweepModelChannels)
@@ -253,6 +258,7 @@ func (s *Server) routes() *gin.Engine {
 	v.POST("/auth/password-salt", loginRate, s.passwordSalt)
 	v.POST("/auth/register", loginRate, s.register)
 	v.POST("/auth/login", loginRate, s.login)
+	v.POST("/auth/change-password", s.requireUser, loginRate, s.changePassword)
 	v.POST("/auth/logout", s.requireUser, s.logout)
 	v.GET("/auth/me", s.requireUser, s.me)
 
@@ -285,11 +291,13 @@ func (s *Server) routes() *gin.Engine {
 	devices.PATCH("/:id/device-settings", s.patchDeviceSettings)
 	devices.GET("/:id/protocol/capabilities", s.removedCapabilities)
 	v.POST("/connector/auth", issuanceRate, s.connectorAuth)
+	v.GET("/connector/health", s.connectorHealth)
 	v.POST("/connector/ingest", s.connectorIngest)
 	v.GET("/connector/ws", s.connectorWS)
 	s.registerSessionRoutes(v, devices)
 	s.registerRuntimeRoutes(devices)
 	s.registerWorkflowRoutes(v)
+	s.registerTeams(v)
 	s.registerAdminRoutes(v)
 	v.GET("/admin/metrics", s.requireUser, requireAdmin, func(c *gin.Context) {
 		s.diagnostics.handler.ServeHTTP(c.Writer, c.Request)

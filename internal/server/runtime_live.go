@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/YoungsGao/agents-anywhere-go/internal/devicechannel"
+	"github.com/YoungsGao/agents-anywhere-go/internal/runtimes"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -36,12 +37,23 @@ type liveParts struct {
 	sourceStateRevision int64
 }
 
+type catalogKey struct{ connector, runtime, instance, kind string }
+type sharedCatalog struct {
+	peer    *devicechannel.Peer
+	hash    string
+	catalog map[string]any
+	seen    time.Time
+}
+
 type liveCache struct {
+	catalogs map[catalogKey]sharedCatalog
 	mu       sync.Mutex
 	sessions map[string]liveParts
 }
 
-func newLiveCache() *liveCache { return &liveCache{sessions: make(map[string]liveParts)} }
+func newLiveCache() *liveCache {
+	return &liveCache{sessions: make(map[string]liveParts), catalogs: make(map[catalogKey]sharedCatalog)}
+}
 
 func (s *Server) currentLive(row session) liveParts {
 	peer := s.hub.OnlinePeer(row.ConnectorID)
@@ -52,9 +64,27 @@ func (s *Server) currentLive(row session) liveParts {
 	defer s.live.mu.Unlock()
 	current := s.live.sessions[row.ID]
 	if current.peer != peer || time.Since(current.touched) > 10*time.Minute {
-		return liveParts{}
+		current = liveParts{}
 	}
+	// Only the read view combines immutable defaults with session overrides.
+	view := make(map[string]any, 2)
+	for _, kind := range []string{"model", "permission"} {
+		if value := s.live.shared(row, peer, kind); value != nil {
+			view[kind] = value
+		}
+	}
+	maps.Copy(view, current.catalogs)
+	current.catalogs = view
 	return current
+}
+
+// Caller holds live.mu.
+func (cache *liveCache) shared(row session, peer *devicechannel.Peer, kind string) map[string]any {
+	entry := cache.catalogs[catalogKey{row.ConnectorID, row.RuntimeType, row.RuntimeID, kind}]
+	if entry.peer != peer || time.Since(entry.seen) > 90*time.Second {
+		return nil
+	}
+	return entry.catalog
 }
 
 func (s *Server) updateLive(row session, peer *devicechannel.Peer, change func(*liveParts) bool) bool {
@@ -88,6 +118,11 @@ func (s *Server) updateLive(row session, peer *devicechannel.Peer, change func(*
 func (s *Server) clearLive(peer *devicechannel.Peer) {
 	s.live.mu.Lock()
 	defer s.live.mu.Unlock()
+	for key, entry := range s.live.catalogs {
+		if entry.peer == peer {
+			delete(s.live.catalogs, key)
+		}
+	}
 	for id, entry := range s.live.sessions {
 		if entry.peer == peer {
 			delete(s.live.sessions, id)
@@ -98,6 +133,11 @@ func (s *Server) clearLive(peer *devicechannel.Peer) {
 func (s *Server) clearRuntimeLive(connector, runtime string) {
 	s.live.mu.Lock()
 	defer s.live.mu.Unlock()
+	for key := range s.live.catalogs {
+		if key.connector == connector && key.instance == runtime {
+			delete(s.live.catalogs, key)
+		}
+	}
 	for id, entry := range s.live.sessions {
 		if entry.connectorID == connector && entry.runtimeID == runtime {
 			delete(s.live.sessions, id)
@@ -260,6 +300,11 @@ func (s *Server) storeState(row session, peer *devicechannel.Peer, raw map[strin
 	catalogUpdates := make(map[string]any, 2)
 	changed := s.updateLive(row, peer, func(p *liveParts) bool {
 		sourceRevision := max(valueNumber(raw["revision"]), valueNumber(raw["updatedSeq"]))
+		if _, ok := runtimes.APDisplayName(row.RuntimeType); ok {
+			if revision, valid := safeRevision(objectValue(raw["metadata"])["ap_version"]); valid {
+				sourceRevision = revision + 1
+			}
+		}
 		if sourceRevision > 0 && sourceRevision < p.sourceStateRevision {
 			return false
 		}
@@ -287,6 +332,8 @@ func (s *Server) storeState(row session, peer *devicechannel.Peer, raw map[strin
 					catalogUpdates[kind] = next
 				} else if fallback := p.catalogs[kind]; fallback != nil {
 					catalogUpdates[kind] = fallback
+				} else if shared := s.live.shared(row, peer, kind); shared != nil {
+					catalogUpdates[kind] = shared
 				}
 			}
 		}
@@ -383,7 +430,7 @@ var requiredCapabilities = []string{"session.send_message", "session.interrupt",
 
 func sessionCapabilityServed(id string) bool {
 	switch id {
-	case approvalCapability, "session.commands", "catalog.model", "catalog.permission", "catalog.effort",
+	case approvalCapability, "runtime.attachment", "session.commands", "catalog.model", "catalog.permission", "catalog.effort",
 		"session.send_message", "session.interrupt", "session.steer",
 		"session.goal", "session.planning", "session.plan_document", "session.plan_review", "session.close", "session.recover",
 		"session.configuration.read", "session.configuration.update", "session.execution_position.read", "session.execution_position.select":
@@ -419,7 +466,7 @@ func (s *Server) effectiveCapabilities(row session, raw map[string]any) map[stri
 	}
 	// The action endpoints for subsequent milestones have their own policy.
 	ids := append([]string(nil), requiredCapabilities...)
-	for _, id := range []string{"session.close", "session.recover", "session.configuration.read", "session.configuration.update",
+	for _, id := range []string{"runtime.attachment", "session.close", "session.recover", "session.configuration.read", "session.configuration.update",
 		"session.execution_position.read", "session.execution_position.select"} {
 		if best[id] != nil {
 			ids = append(ids, id)
@@ -464,6 +511,9 @@ func (s *Server) effectiveCapabilities(row session, raw map[string]any) map[stri
 		})
 	}
 	queueSupported := flag(best["session.send_message"], "supported")
+	if _, ok := runtimes.APDisplayName(row.RuntimeType); ok {
+		queueSupported = false
+	}
 	queueAvailable := queueSupported && online && row.ArchivedAt == nil && row.SourceAvailability == "available"
 	var queueReason any
 	switch {
@@ -561,23 +611,40 @@ func (s *Server) fetchNotices(ctx context.Context, row session, peer *devicechan
 }
 
 func (s *Server) snapshotLive(parent context.Context, row session) liveParts {
+	saved, _ := s.durableAPState(parent, row)
 	peer := s.hub.OnlinePeer(row.ConnectorID)
 	if peer == nil {
-		return liveParts{}
+		return liveParts{state: saved}
 	}
 	ctx, cancel := context.WithTimeout(parent, 1200*time.Millisecond)
 	defer cancel()
 	var wg sync.WaitGroup
-	wg.Go(func() { _ = s.fetchState(ctx, row, peer) })
+	if saved == nil {
+		wg.Go(func() { _ = s.fetchState(ctx, row, peer) })
+	}
 	wg.Go(func() { _, _ = s.fetchCapabilities(ctx, row, peer) })
 	wg.Go(func() { _, _ = s.fetchNotices(ctx, row, peer) })
 	wg.Wait()
-	return s.currentLive(row)
+	live := s.currentLive(row)
+	if live.state == nil || saved != nil &&
+		valueNumber(objectValue(saved["metadata"])["ap_version"]) > valueNumber(objectValue(live.state["metadata"])["ap_version"]) {
+		live.state = saved
+	}
+	return live
 }
 
 func (s *Server) sessionState(c *gin.Context) {
 	row, ok := s.loadSession(c)
 	if !ok {
+		return
+	}
+	saved, err := s.durableAPState(c.Request.Context(), row)
+	if err != nil {
+		s.databaseError(c, err)
+		return
+	}
+	if saved != nil {
+		c.JSON(200, gin.H{"state": saved, "serverTime": nowISO()})
 		return
 	}
 	peer := s.hub.OnlinePeer(row.ConnectorID)
@@ -623,10 +690,26 @@ func (s *Server) sessionNotices(c *gin.Context) {
 }
 
 func (s *Server) requireCapability(c *gin.Context, row session, peer *devicechannel.Peer, id string) bool {
+	return s.requireTurnCapability(c, row, peer, id, nil)
+}
+
+func controlTurn(raw map[string]any) string {
+	return jsonText(objectValue(objectValue(raw["metadata"])["control"])["turnId"])
+}
+
+func (s *Server) requireTurnCapability(c *gin.Context, row session, peer *devicechannel.Peer, id string, expected *string) bool {
 	raw, err := s.fetchCapabilities(c.Request.Context(), row, peer)
 	if err != nil {
 		rpcFailure(c, err, "capabilities")
 		return false
+	}
+	if expected != nil && row.RuntimeType == "codex" {
+		turn := controlTurn(raw)
+		if *expected != "" && *expected != turn {
+			fail(c, 409, gin.H{"code": "turn_changed", "message": "回合已变化，请刷新后再操作。"})
+			return false
+		}
+		*expected = turn
 	}
 	for _, entry := range s.effectiveCapabilities(row, raw)["capabilities"].([]map[string]any) {
 		if entry["capabilityId"] == id && flag(entry, "supported") && flag(entry, "available") && flag(entry, "allowed") {
@@ -649,7 +732,14 @@ func (s *Server) sessionCatalog(method, field string) gin.HandlerFunc {
 			if method == "runtime.permissionCatalog" {
 				kind = "permission"
 			}
-			state := s.currentLive(row).state
+			live := s.currentLive(row)
+			state := live.state
+			// Codex uses the runtime catalog for every thread. Other adapters
+			// can implement scoped reads and must keep that RPC.
+			if row.RuntimeType == "codex" && live.catalogs[kind] != nil {
+				c.JSON(200, gin.H{field: live.catalogs[kind], "serverTime": nowISO()})
+				return
+			}
 			fallback = selectionCatalog(state, kind)
 			if fallback != nil && objectValue(state["metadata"])["desktopSelectionEditable"] != true {
 				c.JSON(200, gin.H{field: fallback, "serverTime": nowISO()})
@@ -887,6 +977,9 @@ func (s *Server) storeCatalog(row session, peer *devicechannel.Peer, data map[st
 	if (typ == "model" || typ == "permission") && objectValue(data["catalog"]) != nil {
 		var overridden bool
 		changed := s.updateLive(row, peer, func(p *liveParts) bool {
+			if reflect.DeepEqual(p.catalogs[typ], data["catalog"]) {
+				return false
+			}
 			p.catalogs = maps.Clone(p.catalogs)
 			if p.catalogs == nil {
 				p.catalogs = map[string]any{}
@@ -906,13 +999,64 @@ func (s *Server) ingestRuntimeCatalog(ctx context.Context, connector string, ite
 	if peer == nil || !validRuntimeIdentity(runtime, instance) {
 		return nil
 	}
-	var rows []session
-	err := s.db.WithContext(ctx).Where("connector_id = ? AND runtime_type = ? AND runtime_id = ?", connector, runtime, instance).Find(&rows).Error
+	kind := jsonText(data["catalogType"])
+	catalog := objectValue(data["catalog"])
+	if (kind != "model" && kind != "permission") || catalog == nil || !s.hub.Current(connector, peer) {
+		return nil
+	}
+	key := catalogKey{connector, runtime, instance, kind}
+	raw, err := json.Marshal(catalog)
 	if err != nil {
 		return sessionIngestError(item.Method, err)
 	}
+	hash := digest(string(raw))
+	s.live.mu.Lock()
+	prior := s.live.catalogs[key]
+	if prior.peer == peer && prior.hash == hash {
+		prior.seen = time.Now()
+		s.live.catalogs[key] = prior
+		s.live.mu.Unlock()
+		return nil
+	}
+	s.live.mu.Unlock()
+	// A remote stream hub may have subscribers we cannot see locally.
+	ids := s.streams.subscribedSessions()
+	var rows []session
+	if len(ids) > 0 || s.streams.broadcast != nil {
+		query := s.db.WithContext(ctx).Select("id", "sequence").Where("connector_id=? AND runtime_type=? AND runtime_id=?", connector, runtime, instance)
+		if s.streams.broadcast == nil {
+			query = query.Where("id IN ?", ids)
+		}
+		if err := query.Find(&rows).Error; err != nil {
+			return sessionIngestError(item.Method, err)
+		}
+	}
+	if !s.hub.Current(connector, peer) {
+		return nil
+	}
+	s.live.mu.Lock()
+	if current := s.live.catalogs[key]; current.peer == peer && current.hash == hash {
+		s.live.mu.Unlock()
+		return nil
+	}
+	for k, v := range s.live.catalogs {
+		if time.Since(v.seen) > 10*time.Minute {
+			delete(s.live.catalogs, k)
+		}
+	}
+	s.live.catalogs[key] = sharedCatalog{peer, hash, catalog, time.Now()}
+	targets := rows[:0]
 	for _, row := range rows {
-		s.storeCatalog(row, peer, data)
+		entry := s.live.sessions[row.ID]
+		if entry.peer == peer && (entry.catalogs[kind] != nil || selectionCatalog(entry.state, kind) != nil) {
+			continue
+		}
+		targets = append(targets, row)
+	}
+	s.live.mu.Unlock()
+	// Serialization and remote stream publication must not block state reads.
+	for _, row := range targets {
+		s.streams.liveChanged(row, "runtime.catalog.updated", gin.H{"catalogType": kind, "catalog": catalog})
 	}
 	return nil
 }

@@ -296,12 +296,20 @@ func (s *Server) ingestTurnEnd(ctx context.Context, connector string, item notif
 		if err := s.recordUsageDuration(tx, row, "turn_ended", key, p.Outcome, duration); err != nil {
 			return err
 		}
+		if strings.HasPrefix(row.ID, "sess_team_") {
+			if err := recordTeamEnd(tx, row, p.Outcome); err != nil {
+				return err
+			}
+		}
 		return writeSessionMeta(tx, &row, map[string]any{"latest_turn_end_seq": row.Sequence + 1})
 	})
 	if err != nil {
 		return sessionIngestError(item.Method, err)
 	}
 	if changed {
+		if strings.HasPrefix(row.ID, "sess_team_") {
+			s.wakeTeam(row.ID)
+		}
 		s.streams.sessionChanged(row)
 		s.publishQueue(ctx, row)
 		s.wakeQueue(row.ID)

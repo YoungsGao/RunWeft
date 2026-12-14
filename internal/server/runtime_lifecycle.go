@@ -402,6 +402,19 @@ func (s *Server) runtimeCatalog(method, field string) gin.HandlerFunc {
 			fail(c, 409, gin.H{"code": code, "message": "runtime is not ready", "retryable": row.Status == "starting"})
 			return
 		}
+		if field == "catalog" && row.RuntimeType == "codex" {
+			kind := "model"
+			if method == "runtime.permissionCatalog" {
+				kind = "permission"
+			}
+			s.live.mu.Lock()
+			cached := s.live.shared(session{ConnectorID: d.ID, RuntimeID: row.RuntimeID, RuntimeType: row.RuntimeType}, peer, kind)
+			s.live.mu.Unlock()
+			if cached != nil {
+				c.JSON(200, gin.H{field: cached, "serverTime": nowISO()})
+				return
+			}
+		}
 		params := runtimeParams(row)
 		if field == "commands" {
 			params["limit"] = 100
