@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from connector.runtime_protocol import AgentRuntime
 from connector.runtime_protocol.errors import (
     RuntimeInvalidRequestError,
@@ -280,8 +282,8 @@ class AcpRuntime(AgentRuntime):
         ))
         snapshot = self.app.configurations.snapshot(session_id)
         categories = {item.get("category") for item in snapshot.options}
-        for category in ("model", "permission"):
-            supported = category in categories
+        for category in ("model", "permission", "effort"):
+            supported = category in categories and (category != "effort" or "model" in categories)
             capabilities.append(
                 RuntimeCapability(
                     capability_id="catalog." + category,
@@ -557,6 +559,71 @@ class AcpRuntime(AgentRuntime):
             for row in self.app.interactions.views(context["scopeId"])
         )
 
+    async def create_and_start_session(
+        self, session_id, content, title=None, cwd=None, selections=None,
+        attachments=(), client_message_id=None, *, runtime_options=None,
+    ):
+        """Text-only automation follows the same preparation and reservation protocol as the UI."""
+        if attachments or runtime_options or not client_message_id or not cwd:
+            return RuntimeOperationResult(False, "invalid_automation_request", "请使用交互式创建流程。")
+        from .domain.definitions import fingerprint
+
+        key = "auto_" + fingerprint([session_id, client_message_id])
+        values = {
+            "preparationId": key, "createOperationId": key,
+            "sessionId": session_id, "clientMessageId": client_message_id,
+            "content": content, "selections": dict(selections or {}),
+        }
+        try:
+            if not self.app.store.get("creation", key):
+                prep = self.app.prepare({"preparationId": key, "cwd": cwd})
+                try:
+                    async with asyncio.timeout(35):
+                        while prep["phase"] == "opening" and not prep.get("interactions"):
+                            await self.app.wait_startup(key, 0.1)
+                            prep = self.app.preparation_view(key)
+                    if prep.get("interactions"):
+                        raise AcpError("interactive_setup", "请先在设备中完成 Agent 初始化。")
+                    if prep["phase"] != "ready":
+                        failure = prep.get("failure") or {}
+                        raise AcpError(failure.get("code", "agent_unavailable"),
+                                       failure.get("message", "Agent 初始化失败"))
+                    reserved = self.app.reserve({
+                        **values, "platformSessionId": session_id,
+                        "expectedRevision": prep["revision"], "catalogRevision": prep["catalogRevision"],
+                    })
+                    if not reserved["reserved"]:
+                        failure = reserved["failure"]
+                        raise AcpError(failure["code"], failure["message"])
+                except (AcpError, TimeoutError, asyncio.CancelledError):
+                    if self.app.preparation_view(key)["canCancel"]:
+                        from connector.runtime_protocol.workflows import (
+                            RuntimeWorkflowRequest,
+                        )
+                        await self.execute_workflow(RuntimeWorkflowRequest("cancel_preparation", values))
+                    raise
+            view = self.app.begin(values)
+            async with asyncio.timeout(8):
+                while view["phase"] in {"opening", "submitting"} and not self.app.store.get(
+                    "prompt", fingerprint([session_id, client_message_id])
+                ):
+                    await self.app.wait_startup(key, 0.2)
+                    view = self.app.creation_view(key)
+            if view.get("messageAccepted") is False or view["phase"] == "rejected":
+                failure = view.get("failure") or {}
+                raise AcpError(failure.get("code", "prompt_rejected"),
+                               failure.get("message", "Agent 拒绝任务"))
+            binding = self.app.store.require("binding", session_id)
+            return RuntimeOperationResult(result={
+                "sessionId": session_id, "externalSessionId": binding["agent_session_id"],
+            })
+        except AcpError as exc:
+            return RuntimeOperationResult(False, exc.code, str(exc))
+        except TimeoutError:
+            if self.app.store.get("creation", key):
+                return RuntimeOperationResult(False, "operation_outcome_unknown", "请核对子会话。")
+            return RuntimeOperationResult(False, "preparation_timeout", "Agent 初始化超时。")
+
     async def start_turn(
         self,
         session_id,
@@ -735,17 +802,11 @@ class AcpRuntime(AgentRuntime):
     ):
         self.agent_capabilities.context(session_id, external_session_id)
         snapshot = self.app.configurations.snapshot(session_id)
-        values = {}
-        for category, value in selections.items():
-            if value is None:
-                continue
-            option = next(
-                (item for item in snapshot.options if item.get("category") == category),
-                None,
-            )
-            if option is None:
-                raise RuntimeInvalidRequestError("当前 Agent 不支持此配置。")
-            values[option["id"]] = value
+        # The picker encodes model and effort in one selection, just like creation.
+        try:
+            values = snapshot.merge_legacy({}, selections)
+        except AcpError as error:
+            raise RuntimeInvalidRequestError(str(error)) from error
         from uuid import uuid4
 
         result = await self.update_session_configuration(

@@ -210,6 +210,36 @@ def test_scan_loop_spreads_its_start_and_interval(monkeypatch):
     asyncio.run(run())
 
 
+def test_changed_history_is_synced_between_inventory_scans(monkeypatch):
+    class HistoryPollingRuntime(_Runtime):
+        async def list_changed_session_history(self) -> tuple[SessionMeta, ...]:
+            self.log.append("poll")
+            return (_session(),) if self.log.count("poll") == 1 else ()
+
+    async def run() -> None:
+        harness = _Harness()
+        harness.runner.supervisor = FakeRuntimeSupervisor(HistoryPollingRuntime(harness.log))
+        clock = 0.0
+
+        async def sleep(seconds: float) -> None:
+            nonlocal clock
+            clock += seconds
+
+        async def sync(runtime, session, *, source_in_inventory):
+            assert source_in_inventory
+            assert session.session_id == "sess_1"
+            harness.log.append("sync")
+
+        monkeypatch.setattr(runtime_sync.time, "monotonic", lambda: clock)
+        monkeypatch.setattr(runtime_sync.asyncio, "sleep", sleep)
+        monkeypatch.setattr(harness.runner, "sync_existing_session", sync)
+        await harness.runner._wait_for_next_scan(5)
+        assert harness.log == ["poll", "sync", "poll"]
+        assert clock == 5
+
+    asyncio.run(run())
+
+
 def test_reconnect_delay_is_spread_above_the_configured_wait():
     client = _client(reconnect_seconds=3)
     delays = [client._reconnect_delay() for _ in range(50)]

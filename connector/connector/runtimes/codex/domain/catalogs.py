@@ -118,7 +118,7 @@ def _model_item(item: dict[str, Any]) -> RuntimeModelItem | None:
             "codex", "model", {"model_id": model_id, "reasoning_id": None}
         ),
         reasoning_items=reasoning_items,
-        metadata={"source": "codex.model/list", "raw": item},
+        metadata={"source": item.get("source", "codex.model/list"), "raw": item},
     )
 
 

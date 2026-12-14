@@ -16,6 +16,7 @@ class LocalRpcHandler:
         "fs.uploadPreparedDownload",
         "fs.writeFile",
         "fs.readDir",
+        "fs.search",
         "fs.readText",
         "shell.exec",
         "shell.task.start",
@@ -55,6 +56,8 @@ class LocalRpcHandler:
             return {"transferId": params.get("transferId"), "uploadStarted": True}
         if method == "fs.writeFile":
             return await self.local_ops.write_file(params)
+        if method == "fs.search":
+            return await self.local_ops.search_files(params)
         if method == "fs.readDir":
             return await self.local_ops.read_dir(params)
         if method == "fs.readText":

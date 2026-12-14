@@ -46,10 +46,8 @@ class RuntimeLogStore:
             with os.fdopen(fd, "rb+") as lock:
                 if os.name == "nt":
                     import msvcrt
-                    if not lock.read(1):
-                        lock.write(b"0")
-                        lock.flush()
-                    lock.seek(0)
+                    # Windows permits locking past EOF. Reading byte zero first
+                    # fails with EACCES while another journal writer holds it.
                     msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
                 else:
                     import fcntl

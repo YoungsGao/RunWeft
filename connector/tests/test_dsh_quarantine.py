@@ -6,12 +6,13 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-
 from connector.runtime_protocol import timeline_content_hash
 from connector.runtimes.dsh.bridge.host import SubscriptionRegistry
 from connector.runtimes.dsh.bridge.sync import SyncRelay
 from connector.server.errors import ConnectorNetworkError
 from connector.server.ingest import ConnectorIngestRejectedError
+from hypothesis import given
+from hypothesis import strategies as st
 from tests.dsh_sync_helpers import add_page, begin_snapshot, ingest, ready_relay
 
 
@@ -256,4 +257,28 @@ def test_transient_failures_still_fail_the_subscription_instead_of_quarantining(
             assert all(n["method"] != "session.source.updated" for n in harness.published())
         finally:
             await relay.close()
+    asyncio.run(exercise())
+
+
+@given(st.integers(min_value=1, max_value=12))
+def test_retry_waits_for_the_deadline_even_after_early_timer_wakeups(early_ticks):
+    from unittest.mock import patch
+
+    async def exercise():
+        harness = Harness(failure=None)
+        relay = harness.relay
+        record = SimpleNamespace(attempts=1, retry_at=10, external_session_id="native")
+        relay.quarantined["session"] = record
+        # A fake monotonic clock isolates the exact timer race on any platform.
+        timer = SimpleNamespace(time=lambda: times.pop(0))
+        times = [9] * early_ticks + [10]
+        delay = AsyncMock()
+        fake = SimpleNamespace(sleep=delay, get_running_loop=lambda: timer)
+        try:
+            with patch("connector.runtimes.dsh.bridge.sync.asyncio", fake):
+                await relay.retry_capture("session", record)
+            assert not times and len(harness.requests) == 1
+        finally:
+            await relay.close()
+
     asyncio.run(exercise())

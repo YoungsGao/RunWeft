@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from platform_paths import link_path
 
 from connector.core import runtime_owner
 from connector.runtime_protocol import (
@@ -100,15 +101,15 @@ def test_dsh_provider_canonicalizes_home_claims(tmp_path: Path) -> None:
         real_home = tmp_path / "real-home"
         real_home.mkdir()
         linked_home = tmp_path / "linked-home"
-        linked_home.symlink_to(real_home, target_is_directory=True)
+        link_path(linked_home, real_home)
         provider = DshProvider(discoverer=discoverer)
         direct = await provider.validate_config(
             {"dshHome": str(real_home / ".." / "real-home")}
         )
         linked = await provider.validate_config({"dshHome": str(linked_home)})
 
-        assert direct.values["dshHome"] == str(real_home.resolve())
-        assert linked.values["dshHome"] == str(real_home.resolve())
+        assert Path(direct.values["dshHome"]) == real_home.resolve()
+        assert Path(linked.values["dshHome"]) == real_home.resolve()
         assert provider.resource_claims(direct) == provider.resource_claims(linked)
         assert provider.session_source_key(direct) == provider.session_source_key(linked)
 

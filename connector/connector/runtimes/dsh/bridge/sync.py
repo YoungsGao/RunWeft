@@ -343,6 +343,10 @@ class SyncRelay:
         delay = record.retry_at - asyncio.get_running_loop().time()
         while True:
             await asyncio.sleep(max(delay, 0.0))
+            # An event loop may wake a timer up to one clock tick early.
+            # A synchronous refresh must already be eligible for upload.
+            while (remaining := record.retry_at - asyncio.get_running_loop().time()) > 0:
+                await asyncio.sleep(remaining)
             if self.quarantined.get(session_id) is not record:
                 return  # Released, or a newer refusal owns the retry.
             try:

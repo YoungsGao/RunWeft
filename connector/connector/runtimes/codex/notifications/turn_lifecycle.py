@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from weakref import WeakValueDictionary
@@ -39,17 +40,42 @@ class CodexTurnLifecycleHandler:
     async def reconcile_history_state(
         self, state: SessionState | None, expected: SessionState | None,
     ) -> SessionState | None:
-        """Commit explicit terminal evidence only against the state it was read for."""
+        """Apply native observations only to the state against which they were read."""
         if state is None:
             return None
         async with self.session_lock(state.session_id):
             cached = self.session_states.get(state.session_id)
             if cached is not expected:
                 return cached
-            if state.status != "idle" or state.metadata.get("source") != "codex.thread_history.state":
+            if state.metadata.get("source") != "codex.thread_history.state":
                 return state
             turn_id = state.metadata.get("turn_id")
             thread_id = state.external_session_id
+            # Bind the latest observed native turn for interrupt-by-session. Do not
+            # turn it into a local SDK handle or overwrite a live SDK interaction.
+            if (
+                state.status == "running" and thread_id and turn_id
+                and os.getenv("RUNWEFT_CODEX_OWNER_TOKEN_FILE")
+                and state.session_id not in self.active_turn_ids
+                and (cached is None or cached.status in {"idle", "error"} or (
+                    cached.status == "running" and cached.external_session_id == thread_id
+                    and cached.metadata.get("source") == "codex.thread_history.state"
+                ))
+            ):
+                return await self.session_states.update(
+                    state.session_id, thread_id, state.status,
+                    selections=state.selections, metadata=state.metadata,
+                )
+            if state.status != "idle":
+                return state
+            if cached and cached.status == "idle" and cached.external_session_id == thread_id:
+                # Refresh an idle owner's settings without synthesizing turn/end.
+                if state.selections != cached.selections or state.metadata.get("externalTextOnly") != cached.metadata.get("externalTextOnly"):
+                    return await self.session_states.update(
+                        state.session_id, thread_id, state.status, selections=state.selections,
+                        metadata=state.metadata, error=state.error,
+                    )
+                return cached
             if (
                 cached is None or cached.status != "running"
                 or state.metadata.get("native_activity_evidence") != "terminal"

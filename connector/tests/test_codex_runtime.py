@@ -2540,6 +2540,7 @@ async def _test_codex_runtime_reads_raw_snapshot_from_turn_pages() -> None:
                 "createdAt": 1,
                 "cwd": "/repo",
                 "ephemeral": False,
+                "historyMode": "legacy",
                 "modelProvider": "openai",
                 "preview": "hello",
                 "sessionId": "codex_session_1",

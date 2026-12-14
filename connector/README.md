@@ -17,6 +17,12 @@ Connector 默认注册以下 Runtime。连接本机官方 CLI，CLI 的安装与
 | CodeBuddy Code | `codebuddy --acp` |
 | Hermes / Command Code / OpenCode / Antigravity / MiniMax Code / MiMo Code | 本机官方 ACP 入口 |
 
+## 配合团队使用
+
+- 在工作台选择「新会话 → 多智能体编排」，把已上线的设备和项目分给不同角色。可以使用[自定义 ACP 程序](../docs/team-orchestration.md)或接入独立的 [Agent Platform](../docs/agent-platform.md)。
+- Codex、Claude 读取各自的模型目录。Antigravity 等 ACP 程序在项目准备完成后返回模型和推理档位。已有会话须处于可写状态才能修改。
+- Codex 的发送、排队、修改设置与中断分别检查当前窗口的控制能力。参见[投递记录与接管](../docs/runweft-workstation.md#接管-codex)。
+
 ## 环境要求
 
 - Python 3.12 或更新版本

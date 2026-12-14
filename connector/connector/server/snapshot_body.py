@@ -13,6 +13,7 @@ from connector.server.runtime_rpc_payloads import server_payload_without_turn_da
 # atomically; larger ones are cut into pages at item boundaries. It stays under
 # the cluster proxy's 50 MiB request limit.
 SNAPSHOT_PAGE_BYTES = 45 * 1024 * 1024
+SNAPSHOT_ITEM_BYTES = 15 * 1024 * 1024
 # The page size 2.1.0 used and every deployment accepted. A larger page that
 # cannot be delivered is cut down to it.
 SNAPSHOT_LEGACY_PAGE_BYTES = 8 * 1024 * 1024
@@ -199,7 +200,19 @@ def encode_snapshot(
         for item in items:
             if ends:
                 file.write(b",")
-            file.write(encode(item))
+            encoded = encode(item)
+            # A single large tool result cannot be split across pages. Preserve its
+            # position and identity, and leave the full result in local history.
+            if len(encoded) > SNAPSHOT_ITEM_BYTES:
+                summary = dict(item)
+                summary["content"] = {
+                    "text": f"本地记录过大（{len(encoded) // 1024 // 1024} MiB），请在原应用查看完整内容。",
+                    "truncated": True,
+                }
+                summary["source"] = {"runtime": runtime, "itemId": item.get("id")}
+                summary["contentHash"] = hashlib.sha256(encoded).hexdigest()
+                encoded = encode(summary)
+            file.write(encoded)
             ends.append(file.tell())
             if through is not None:
                 order_seq = item.get("orderSeq")

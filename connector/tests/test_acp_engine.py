@@ -5,13 +5,18 @@ from types import SimpleNamespace
 
 import pytest
 from acp import RequestError
+from hypothesis import given
+from hypothesis import strategies as st
 
+from connector.runtime_protocol.errors import RuntimeInvalidRequestError
 from connector.runtimes.acp.domain.agents import (
     AcpAgentDefinition,
     ConfigSchema,
     Executable,
     check_definition,
 )
+from connector.runtimes.acp.domain.catalogs import model_catalog
+from connector.runtimes.acp.domain.configuration import ConfigurationSnapshot
 from connector.runtimes.acp.domain.definitions import (
     AcpError,
     PromptRejectedBeforeDispatch,
@@ -19,6 +24,7 @@ from connector.runtimes.acp.domain.definitions import (
 from connector.runtimes.acp.domain.dialect import AcpDialect
 from connector.runtimes.acp.infrastructure.acp.client import AgentClient, Turn
 from connector.runtimes.acp.provider import AcpAgentProvider
+from connector.runtimes.acp.runtime import AcpRuntime
 from connector.runtimes.providers import default_runtime_providers
 
 
@@ -156,6 +162,42 @@ def test_reasoning_effort_uses_the_aa_category():
     agent, _, _ = client()
     options = agent.adapt("s", [{"id": "x", "category": "thought_level"}, {"id": "m", "category": "model"}])
     assert [item["category"] for item in options] == ["effort", "model"]
+
+
+@given(model=st.text(min_size=1, max_size=40), effort=st.text(min_size=1, max_size=24))
+def test_workspace_and_existing_session_apply_the_same_effort(model, effort):
+    agent, _, _ = client()
+    options = agent.adapt("s", [
+        {"id": "engine", "category": "model", "type": "select", "currentValue": model,
+         "options": [{"name": "group", "options": [{"name": "M", "value": model}]}]},
+        {"configId": "depth", "category": "thought_level", "type": "select", "currentValue": effort,
+         "options": [{"name": "E", "value": effort}]},
+    ])
+    snapshot = ConfigurationSnapshot().replace_options(options)
+    item, = model_catalog(snapshot, "custom-test").models
+    level, = item.reasoning_items
+    assert item.default and level.default
+    selection = {"model": level.selection_id}
+    expected = {"engine": model, "depth": effort}
+    assert snapshot.merge_legacy({}, selection) == expected
+    applied = []
+
+    async def configure(sid, request):
+        assert sid == "s" and request["expectedRevision"] == snapshot.revision
+        applied.append(request["values"])
+        return {"phase": "completed"}
+
+    runtime = SimpleNamespace(
+        agent_capabilities=SimpleNamespace(context=lambda *_: None),
+        app=SimpleNamespace(configurations=SimpleNamespace(snapshot=lambda _: snapshot)),
+        update_session_configuration=configure,
+    )
+    assert asyncio.run(AcpRuntime.update_session_selections(runtime, "s", "remote", selection)).ok
+    with pytest.raises(RuntimeInvalidRequestError):
+        asyncio.run(AcpRuntime.update_session_selections(runtime, "s", "remote", {
+            **selection, "effort": effort + "!",
+        }))
+    assert applied == [expected]
 
 
 @pytest.mark.parametrize(

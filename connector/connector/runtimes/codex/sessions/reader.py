@@ -45,9 +45,7 @@ from connector.runtimes.codex.sessions.history_index import (
     valid_read_state,
 )
 from connector.runtimes.codex.sessions.inventory import list_all_codex_threads
-from connector.runtimes.codex.sessions.rollout_settings import (
-    rollout_permission_settings,
-)
+from connector.runtimes.codex.sessions.rollout_settings import rollout_settings
 from connector.runtimes.codex.timeline.accumulator import CodexTimelineAccumulator
 from connector.runtimes.codex.timeline.order import (
     TimelineOrder,
@@ -108,6 +106,7 @@ class CodexSessionReader:
         init=False,
     )
     _observed_threads: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
+    _watched_sources: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
     _async_notice_threads: set[str] = field(default_factory=set, init=False)
 
     async def list_sessions(
@@ -189,7 +188,26 @@ class CodexSessionReader:
                         observed_at=observed_at,
                     )
                 )
+        for thread_id in self._watched_sources.keys() - sessions_by_thread_id.keys():
+            self._watched_sources.pop(thread_id)
         return tuple(sessions_by_thread_id.values())
+
+    async def list_changed_session_history(self) -> tuple[SessionMeta, ...]:
+        """Detect writes using the rollout files of known, visible Codex threads."""
+        watched = tuple(
+            (thread_id, self._observed_threads[thread_id], signature)
+            for thread_id, signature in self._watched_sources.items()
+        )
+        changed = await asyncer.asyncify(_changed_sources)(watched)
+        observed_at = _utc_now()
+        sessions = []
+        for thread_id, thread in changed:
+            session = await self._session_meta_from_thread_ref(
+                thread_id, thread, force=False, availability="available",
+                observed_at=observed_at,
+            )
+            sessions.append(session)
+        return tuple(sessions)
 
     async def _session_meta_from_thread_ref(
         self,
@@ -230,6 +248,10 @@ class CodexSessionReader:
             "deleted",
             "unresumable",
         }
+        if not hidden and source is not None:
+            self._watched_sources[thread_id] = source
+        else:
+            self._watched_sources.pop(thread_id, None)
         title = codex_sessions.thread_title(thread_ref)
         cwd = codex_sessions.thread_cwd(thread_ref)
         ordering_time = codex_sessions.thread_ordering_time(thread_ref)
@@ -446,12 +468,21 @@ class CodexSessionReader:
         self,
         session_id: str,
         external_session_id: str | None = None,
+        *,
+        read_missing: bool = True,
     ) -> SessionState | None:
         cached = self.session_states.get(session_id)
         if cached is None and external_session_id is not None:
             cached = self.session_states.get_by_external_session_id(
                 external_session_id
             )
+        # A dashboard can reconnect before the inventory scan finishes.
+        # Reuse a single read for native activity and settings on this cold path.
+        cold_thread = None
+        if cached is None and external_session_id and self.client and external_session_id not in self._observed_threads:
+            cold_thread = await self._read_thread_state(external_session_id)
+            if cold_thread.get("path") and cold_thread.get("id") == external_session_id:
+                self._observed_threads[external_session_id] = cold_thread
         native_activity = await self._read_native_activity(external_session_id)
         reconciled = reconcile_native_activity(
             session_id=session_id,
@@ -459,13 +490,56 @@ class CodexSessionReader:
             cached=cached,
             native_activity=native_activity,
         )
-        if reconciled is not None:
-            return reconciled
-        if cached is not None:
-            return cached
+        current = reconciled or cached
+        if current is not None:
+            if not read_missing:
+                return current
+            # A managed turn may already be running before inventory, or have
+            # only one explicit override. Do not borrow settings from a prior turn.
+            if (
+                external_session_id and current.external_session_id == external_session_id
+                and current.metadata.get("attachment") != "ipc"
+                and not current.metadata.get("pendingSelectionScopes")
+            ):
+                source = current.metadata.get("source")
+                native = native_activity and (
+                    source == "codex.thread_history.state"
+                    or (current.status == "idle" and (
+                        source == "codex.thread/read.state" or not current.selections
+                    ))
+                )
+                turn = native_activity.turn_id if native else current.metadata.get("turn_id")
+                missing = not {"model", "permission"}.issubset(current.selections)
+                ref = self._observed_threads.get(external_session_id)
+                if (
+                    missing and turn and not (ref and ref.get("path"))
+                    and self.client and current.session_id == session_id
+                ):
+                    try:
+                        ref = await self._read_thread_state(external_session_id)
+                    except Exception:  # A failed enrichment must not lose live turn controls.
+                        return current
+                    if ref.get("id") != external_session_id:
+                        return current
+                    if ref.get("path"):
+                        self._observed_threads[external_session_id] = ref
+                if ref and ref.get("path") and (native or (missing and turn)):
+                    try:
+                        observed = await self._selection_values(
+                            ref if native else {"path": ref["path"]}, external_session_id, turn,
+                        )
+                    except Exception:  # The catalog may be reconnecting.
+                        return current
+                    if observed:
+                        merged = {**current.selections, **observed} if native else {**observed, **current.selections}
+                        return replace(current, selections=merged)
+            return current
         if external_session_id is None:
             return None
-        selections = await self._read_session_selections(external_session_id)
+        selections = await self._selection_values(
+            cold_thread if cold_thread is not None else await self._read_thread_state(external_session_id),
+            external_session_id, native_activity.turn_id if native_activity else None,
+        )
         return await self.session_states.update(
             session_id=session_id,
             external_session_id=external_session_id,
@@ -489,44 +563,40 @@ class CodexSessionReader:
             activity = await asyncer.asyncify(read_rollout_terminal_activity)(thread)
         return activity
 
-    async def _read_session_selections(
-        self,
-        external_session_id: str,
+    async def read_session_selections(
+        self, thread_id: str, turn_id: str | None,
     ) -> dict[str, str]:
+        return await self._selection_values(await self._read_thread_state(thread_id), thread_id, turn_id)
+
+    async def _read_thread_state(self, external_session_id: str) -> dict[str, Any]:
         if self.client is None:
             return {}
         await self.ensure_started()
-        started_at = time.monotonic()
         result = await self.client.read_thread(
             thread_id=external_session_id,
             include_turns=False,
         )
         if isinstance(result.thread, Thread):
             thread_state = thread_state_from_sdk_thread(result.thread)
-            rollout_path: Any = result.thread.path
+            thread_state["path"] = result.thread.path
         else:
             thread_state = dict(result.thread)
-            rollout_path = thread_state.get("path")
-        if not thread_state:
-            return {}
-        # thread/read reports no approval or sandbox settings and thread/resume
-        # would take the writer lock, so permission comes from the rollout.
-        if isinstance(rollout_path, str):
-            permission = await asyncer.asyncify(rollout_permission_settings)(rollout_path)
-            thread_state = {**permission, **thread_state}
-        selections = await selections_from_thread_state(
-            thread_state,
-            lambda: self.list_model_catalog(None, 100),
+        return thread_state
+
+    async def _selection_values(
+        self, thread: dict[str, Any], thread_id: str, turn_id: str | None,
+    ) -> dict[str, str]:
+        path = thread.get("path")
+        if isinstance(path, str):
+            values = await asyncer.asyncify(rollout_settings)(
+                path, thread_id=thread_id, turn_id=turn_id,
+            )
+            # Inventory may predate the active turn. A direct thread/read is fresher.
+            thread = {**thread, **values} if turn_id else {**values, **thread}
+        return await selections_from_thread_state(
+            thread, lambda: self.list_model_catalog(None, 200),
             lambda: self.list_permission_catalog(None, 100),
         )
-        elapsed_ms = (time.monotonic() - started_at) * 1000
-        logger.info(
-            "codex session state read completed external_session_id={} selection_scopes={} elapsed_ms={:.1f}",
-            external_session_id,
-            sorted(selections.keys()),
-            elapsed_ms,
-        )
-        return selections
 
     async def get_session_snapshot(
         self,
@@ -658,6 +728,17 @@ class CodexSessionReader:
             return
 
 
+def _changed_sources(
+    watched: tuple[tuple[str, dict[str, Any], dict[str, Any]], ...],
+) -> tuple[tuple[str, dict[str, Any]], ...]:
+    changed = []
+    for thread_id, thread, previous in watched:
+        signature = source_signature(thread)
+        if signature is not None and signature != previous:
+            changed.append((thread_id, thread))
+    return tuple(changed)
+
+
 def reconcile_native_activity(
     *,
     session_id: str,
@@ -673,6 +754,7 @@ def reconcile_native_activity(
         cached_status in {"running", "waiting", "waiting_approval", "blocked"}
         and isinstance(cached_turn_id, str)
         and cached_turn_id != native_activity.turn_id
+        and cached is not None and cached.metadata.get("source") != "codex.thread_history.state"
     ):
         # The native projection may still describe a previous turn while this
         # connector already owns a newer turn or its unanswered interaction.

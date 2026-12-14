@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-import mimetypes
+import asyncio
 import hashlib
+import mimetypes
+import os
 import sys
+import time
 from typing import Any
 
 from connector.local.common import (
@@ -111,6 +114,45 @@ class FileOps:
             "truncated": truncated,
             "binary": binary,
         }
+
+    async def search_files(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Bound both work and output, even on trees with no matches."""
+        root = workspace_root(params)
+        query = required_string(params, "query").strip().casefold()
+        limit = params.get("maxResults", 50)
+        if not query or len(query) > 256 or type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("invalid file search")
+
+        def scan():
+            deadline = time.monotonic() + 5
+            pending = [str(root)]
+            results = []
+            visited = 0
+            partial = False
+            while pending:
+                try:
+                    with os.scandir(pending.pop()) as entries:
+                        for entry in entries:
+                            visited += 1
+                            if visited > 50000 or time.monotonic() > deadline:
+                                return {"entries": results, "truncated": True}
+                            if entry.name in {".git", "node_modules", ".venv", "__pycache__", ".next"}:
+                                continue
+                            if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)():
+                                continue
+                            directory = entry.is_dir(follow_symlinks=False)
+                            if directory:
+                                pending.append(entry.path)
+                            if query in entry.name.casefold():
+                                results.append({"path": entry.path, "name": entry.name,
+                                                "type": "directory" if directory else "file"})
+                                if len(results) >= limit:
+                                    return {"entries": results, "truncated": True}
+                except OSError:
+                    partial = True
+            return {"entries": results, "truncated": partial}
+
+        return await asyncio.to_thread(scan)
 
     async def read_dir(self, params: dict[str, Any]) -> dict[str, Any]:
         root = workspace_root(params)

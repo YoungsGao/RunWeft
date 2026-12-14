@@ -107,7 +107,8 @@ class ConnectorRuntimeHost(RuntimeHostClient):
             if notice.get("method") not in allowed or not isinstance(notice.get("params"), dict):
                 raise ValueError("Invalid runtime notification")
             params = {**notice["params"], "runtime": runtime, "runtimeId": runtime_id or runtime}
-            bound.append({"method": notice["method"], "params": server_payload_without_turn_data(params)})
+            payload = params if notice["method"] == "session.turnEnded" else server_payload_without_turn_data(params)
+            bound.append({"method": notice["method"], "params": payload})
         kwargs = {"on_progress": on_progress} if on_progress is not None else {}
         await self._ingest_notifications(bound, **kwargs)
 
@@ -464,6 +465,7 @@ def _timeline_item_payload(item: RuntimeTimelineItem) -> dict[str, Any]:
             "type": item.type,
             "status": item.status,
             "role": item.role,
+            "turnId": item.turn_id,
             "content": dict(item.content),
             "source": _timeline_source_payload(item),
             "orderSeq": item.order_seq,

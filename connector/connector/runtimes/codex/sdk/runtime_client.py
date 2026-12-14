@@ -108,6 +108,8 @@ class CodexThreadTurnsPage:
 class CodexThreadResult:
     thread_id: str | None
     payload: Mapping[str, Any]
+    # Local only. Never attach the raw thread/start response to an RPC.
+    settings: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)

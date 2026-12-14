@@ -47,6 +47,8 @@ VALIDATION_ERROR_LOG_LIMIT = 5
 INITIAL_SYNC_JITTER_SECONDS = 5.0
 # Scan intervals vary by this fraction so that scans do not stay aligned.
 SYNC_INTERVAL_JITTER = 0.2
+# Native history can change even when the desktop has no live IPC connection.
+SESSION_HISTORY_POLL_SECONDS = 2.0
 # An unchanged inventory is not reported again until this much time has passed,
 # which bounds how long the Server can disagree with the runtime.
 INVENTORY_RECONCILE_SECONDS = 600.0
@@ -120,10 +122,48 @@ class RuntimeSyncRunner:
         while True:
             await self.sync_existing_once()
             await self.push_preferences_if_changed()
-            await asyncio.sleep(
+            await self._wait_for_next_scan(
                 interval
                 * random.uniform(1 - SYNC_INTERVAL_JITTER, 1 + SYNC_INTERVAL_JITTER)
             )
+
+    async def _wait_for_next_scan(self, delay: float) -> None:
+        runtime_ids = []
+        for runtime_id in self.supervisor.runtimes:
+            try:
+                runtime = self.supervisor.resolve_runtime(runtime_id)
+            except RuntimeUnavailableError:
+                continue
+            if runtime.supports_session_history_polling():
+                runtime_ids.append(runtime_id)
+        if not runtime_ids:
+            await asyncio.sleep(delay)
+            return
+        deadline = time.monotonic() + delay
+        while (remaining := deadline - time.monotonic()) > SESSION_HISTORY_POLL_SECONDS:
+            await asyncio.sleep(SESSION_HISTORY_POLL_SECONDS)
+            for runtime_id in runtime_ids:
+                await self._poll_session_history(runtime_id)
+        await asyncio.sleep(max(0, deadline - time.monotonic()))
+
+    async def _poll_session_history(self, runtime_id: str) -> None:
+        try:
+            runtime = self.supervisor.resolve_runtime(runtime_id)
+            sessions = await runtime.list_changed_session_history()
+        except RuntimeUnavailableError:
+            return
+        except Exception:  # noqa: BLE001
+            logger.exception("session history poll failed runtime={}", runtime_id)
+            return
+        for session in sessions:
+            try:
+                await self.sync_existing_session(runtime, session, source_in_inventory=True)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "session history poll sync failed runtime={} session_id={}",
+                    runtime_id,
+                    session.session_id,
+                )
 
     async def reconnect_event_runtimes(self) -> None:
         self._recovery_generation += 1
