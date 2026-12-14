@@ -16,6 +16,8 @@
 
 发布页还提供 Agents Anywhere v2.2.0 的原版 Android、Windows 和 macOS 客户端安装包，可选用。客户端的版本和授权见 `UPSTREAM-CLIENTS.txt`。
 
+> 本页的 v0.2.0 安装包不含自定义团队、MCP 授权和新版模型选择。使用这些功能请按[源码部署步骤](https://github.com/YoungsGao/RunWeft#启动-go-后端)同步升级 Go 服务、Connector 和[工作台](https://github.com/YoungsGao/RunWeft/blob/main/integrations/agents-anywhere/README.md)。更新前先备份数据库和附件，核对[迁移与回滚顺序](https://github.com/YoungsGao/RunWeft/blob/main/docs/agent-platform.md)。
+
 ## 1. 选定访问地址
 
 外网部署用一个公网域名，例如 `runweft.example.com`。创建指向服务器公网 IPv4 的 DNS A 记录。如果有可从公网到达的 IPv6，也可以添加 AAAA 记录。域名解析应指向能接收 80 和 443 的机器。云安全组和系统防火墙都要放行 TCP **80 和 443**。部署包里的 Caddy 会申请与续期公网 TLS 证书，手机和工作电脑以后统一用 `https://你的域名` 连接。[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)

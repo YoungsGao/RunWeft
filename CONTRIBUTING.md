@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-- Go 版本见 `go.mod`（≥ 1.26），Node.js ≥ 20
+- Go 版本见 `go.mod`（≥ 1.26），Node.js 24（客户端属性测试直接运行 TypeScript）
 - Connector 需要 Python ≥ 3.12 与 [uv](https://docs.astral.sh/uv/)
 - 本地运行服务需要 MySQL；Redis 和 RabbitMQ 为可选依赖
 - 启动方式见 [README](README.md)，完整验收流程见 [部署手册](docs/backend/d01-d09.md)
@@ -13,12 +13,17 @@
 
 ```sh
 npm run sync   # 从 docs/prd/spec.md 重新生成 docs/prd/requirements.json
+npm ci --prefix integrations/codebuddy-desktop
 npm test       # 运行需求站点与桌面扩展的单元测试
+npm run test:client
+python -m unittest discover -s tests -p 'test_*.py'
 gofmt -l cmd internal   # 检查 Go 格式（应无输出）
 go vet ./...
 go test ./...  # 需要 MySQL；环境变量见 .github/workflows/quality.yml
 cd connector && uv sync && uv run pytest -q   # Connector 测试
 ```
+
+修改工作台时请按[构建指南](integrations/agents-anywhere/README.md)从固定快照验证补丁，同时检查 Web 和桌面端。新增回归用例时，将触发条件和对应测试补充到[回归矩阵](docs/regression-properties.md)。跨设备执行、模型选择和 MCP 授权的验收见[双设备测试](docs/team-orchestration.md#验证与升级)。
 
 ## 修改 PRD 的流程
 

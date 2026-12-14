@@ -1,24 +1,58 @@
 # 续栈 RunWeft
 
-**在工作电脑上开始编程，离开工位后，用手机或浏览器继续同一段 Agent 会话。** 工作目录、原生对话与执行进程留在工作电脑上。自托管的 Go 服务负责配对设备、派发操作和保存会话时间线（Timeline）。工作电脑上的 Python Connector 把不同 Agent 的输出、工具调用和审批转换成客户端能读的事件。
+**在工作电脑上启动 Agent，从手机或浏览器继续对话，也可以把任务分给多台设备上的 Agent。** RunWeft 是自托管的 Go 服务。工作目录和执行进程留在工作电脑，Python Connector 负责调用本机工具，服务端保存会话、投递记录和团队进度。
 
-[项目展示](https://youngsgao.github.io/RunWeft/) · [下载安装包](https://github.com/YoungsGao/RunWeft/releases/latest) · [部署手册](docs/deployment/release.md) · [连接工作电脑](connector/README.md) · [测试与现有局限](#测试与现有局限)
+[安装稳定版](docs/deployment/release.md) · [体验源码版](#启动-go-后端) · [配置团队](docs/team-orchestration.md) · [接管会话](docs/runweft-workstation.md#接管-codex) · [项目展示](https://youngsgao.github.io/RunWeft/) · [更新日志](CHANGELOG.md)
 
 [![CI](https://github.com/YoungsGao/RunWeft/actions/workflows/quality.yml/badge.svg)](https://github.com/YoungsGao/RunWeft/actions/workflows/quality.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
+## 先选一种使用方式
+
+| 想做什么 | 从哪里开始 | 需要准备 |
+| --- | --- | --- |
+| 继续电脑上的编程任务 | [配对工作电脑](connector/README.md)，打开已有会话并接管 | 工作机在线，Agent 已登录，原窗口允许相应操作 |
+| 让多个 Agent 并行分析、相互复核 | [新会话 → 多智能体编排](docs/team-orchestration.md) | 新版工作台、Go 服务和已登记的项目 |
+| 让外部 MCP 客户端调用指定设备 | [编排 → MCP 授权](docs/team-orchestration.md#外部编排客户端) | 选择设备和授权范围，连接 `/api/v2/mcp` |
+| 按调研、架构、开发、审查、验收运行项目 | [Agent Platform 集成](docs/agent-platform.md) | 单独部署 Agent Platform 并导入配置，真实运行需要已提交的 Git 项目 |
+
+> **版本说明**　本文介绍当前源码。已发布的 [v0.2.0](https://github.com/YoungsGao/RunWeft/releases/tag/v0.2.0) 和上游原版客户端没有新版编排入口。使用团队功能请同步更新 Go 服务、Connector 和 [RunWeft 工作台](integrations/agents-anywhere/README.md)。自定义团队可直接调用已接入的 Agent，无需安装五阶段平台。
+
+## 用三个 Agent 审查一个项目
+
+在「新会话 → 多智能体编排」填写目标，例如“只读审查这个项目，列出最值得先修的三个问题和验证方法”。将并行上限设为 **2**，配置以下角色。
+
+| 角色 | 职责 | 依赖 |
+| --- | --- | --- |
+| 架构分析师 | 找出模块耦合和维护风险，标出文件位置 | 独立执行 |
+| 性能分析师 | 找出最慢的路径，说明如何测量 | 独立执行 |
+| 技术负责人 | 合并证据，按影响和实施成本排序 | 勾选前两个角色 |
+
+1. 为每个角色选设备、项目、Agent 和模型。Codex 可单独设置访问权限。Claude 和支持推理强度的 ACP 程序按实际可用档位选择，Antigravity 等程序需要先选项目。只读要求请配合实际权限设置。
+2. 点「保存为 Agent」复用单个角色，或保存整套方案。也可以点「让首个 Agent 拆解目标」由模型生成建议，确认分工和依赖后再启动。
+3. 点「启动团队」，在「运行」查看进度，打开子会话处理审批。前两个角色并行，技术负责人收到两份最终回复后开始汇总。关闭浏览器后，服务端继续调度。
+
+**运行前请确认数据和费用。** 依赖会把上游的最终回复发送到下游设备，工作区文件不会随之自动复制。自动拆解和实际执行都可能产生模型费用。停止团队会停止派发新任务，并向可控制的子会话请求中断。已产生的文件修改会保留。[运行、停止与恢复](docs/team-orchestration.md)
+
+<details>
+<summary>查看单个 Codex 会话从读取文件到生成报告的回放</summary>
+
 ![Codex 会话回放，Agent 读入 README、写出报告、读回文件并回复，远端逐步看到执行记录](docs/demo/codex-replay.gif)
+
+</details>
 
 ## 架构
 
 ```mermaid
 flowchart LR
-  U["手机 App / Web 工作台"] <-->|"API v2 / WebSocket"| S["Go 服务端 · Gin + GORM"]
-  S --- M[("MySQL · 会话、回执、Timeline")]
+  U["手机 / Web / 桌面工作台"] <-->|"API v2 / WebSocket"| S["Go 服务端 · Gin + GORM"]
+  X["已授权的 MCP 客户端"] -->|"按设备授权"| S
+  S --- M[("MySQL · 会话、回执、团队运行记录")]
   S --- R[("Redis · 租约、跨实例路由")]
   S --- Q["可选 RabbitMQ · 统计、缩略图"]
   subgraph W["工作电脑"]
     C["Python Connector"] <-->|"SDK / Bridge / ACP"| A["Agent 与本机工作区"]
+    C -->|"可选"| P["Agent Platform · 五阶段流程"]
     B["CodeBuddy 桌面扩展"] <--> I["CodeBuddy CN 原生对话"]
   end
   S <-->|"设备 RPC / 事件摄取"| C
@@ -28,6 +62,7 @@ flowchart LR
 | 组件 | 它负责什么 | 实现入口 |
 | --- | --- | --- |
 | 手机 App 与 Web 工作台 | 登录、选择设备和项目、发消息、看实时输出，并按当前会话报告的能力显示模型、审批或中断。发行包使用配套的 Agents Anywhere 客户端，Web 静态导出可由 Go 托管。 | [Web 托管](internal/server/web.go) · [客户端与安装包](docs/deployment/release.md) |
+| 团队调度与 MCP | 校验设备和项目归属，按依赖启动子会话，检查授权并记录运行结果。 | [团队调度](internal/server/team_worker.go) · [MCP 工具](internal/server/mcp.go) |
 | Go 服务端 | 校验账号和设备归属，管理项目、Runtime 实例、会话创建与队列。提供计划与目标、文件与终端转发、模型渠道、会话分享及管理统计。 | [账号与配对](docs/backend/s01-s07.md) · [会话与时间线](docs/backend/s08-s13.md) · [执行与管理](docs/backend/s14-s24.md) |
 | Python Connector | 在工作机配对并主动连接 Server。发现已安装的 Runtime，校验配置、启停实例，分派设备 RPC，在本机处理目录、附件、Shell 与终端。 | [使用指南](connector/README.md) · [设备通道](connector/connector/server) · [本机操作](connector/connector/local) |
 | 桌面会话 | Claude Desktop 的 Code 会话由 Connector 接管。CodeBuddy CN 扩展自行配对，可以绑定当前对话，也可在用户明确授权的项目中新建桌面对话。 | [Claude Desktop](connector/README.md#接管-claude-desktop-的-code-会话) · [CodeBuddy 扩展](integrations/codebuddy-desktop/README.md) |
@@ -46,6 +81,12 @@ flowchart LR
 - **运行时差异。** Codex 能结合桌面实时连接与本机会话历史补读。Claude 支持 SDK 会话，并在指定 Windows 桌面版本上提供原窗口接管。通用 ACP 引擎处理工作区准备、创建、交互和恢复，各 Agent 的启动命令与能力由各自的 profile 定义。[Codex](connector/connector/runtimes/codex) · [Claude](connector/connector/runtimes/claude) · [ACP](connector/connector/runtimes/acp)
 - **同步与恢复。** Connector 按设备和实例保存同步状态。历史扫描比较条目指纹，摄取成功才提交相应检查点。ACP 另用本机 SQLite 保存操作、会话绑定和待发送通知，创建状态改变时推进修订号，供服务端轮询时识别新结果。[同步存储](connector/connector/server/sync_state.py) · [ACP 持久化](connector/connector/runtimes/acp/infrastructure/persistence.py)
 
+## 接管后能做什么
+
+- **能控制当前回合**时，输入框右下角可请求停止。服务端核对活动回合 ID，避免操作落到下一回合。
+- **原窗口控制中**时，如果设备启用了原生队列，可以发纯文本。在「投递记录」区分等待处理、已开始和结果未知。看到「去原窗口停止」时，需要在原窗口确认停止。模型和权限也由原窗口管理。
+- **模型未同步**时，先确认设备在线且选对项目。编排页可点「重新同步」。无法确认的设置保留未同步提示。[工作台操作说明](docs/runweft-workstation.md) · [控制权与恢复边界](docs/runweft-codex-review.md)
+
 ## 关键设计取舍与异常处理
 
 | 场景 | 处理方式与代价 |
@@ -58,28 +99,31 @@ flowchart LR
 
 ## 启动 Go 后端
 
-本机试用可以用 Docker Compose。在仓库根目录生成秘密文件，然后启动。以下示例使用 PowerShell 7 和 Python 3.13。
+已有部署请先备份 MySQL 和附件，确认没有执行中的任务。启动时服务会自动执行数据库迁移至 `007`。降级前阅读[回滚说明](docs/agent-platform.md)。
+
+首次本机试用需要 Docker Compose、Python 3.13、Git 和 Node.js 24。先按[工作台构建指南](integrations/agents-anywhere/README.md)生成 Web 静态文件，然后在 RunWeft 根目录用 PowerShell 7 执行下列命令。
 
 ```powershell
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 python scripts/lab/init-secrets.py
-docker compose up --build -d --wait
+$env:AA_WEB_EXPORT = (Resolve-Path ../Agents-Anywhere/web-next/out).Path
+docker compose -f compose.yaml -f compose.web.yaml up --build -d --wait
 Invoke-RestMethod http://127.0.0.1:8080/api/v2/health/ready
 ```
 
-第一次打开 `http://127.0.0.1:8080/`，用 `.secrets/setup_token` 内的口令创建管理员。Compose 默认只发布到本机。已有 MySQL 的读者可以按[本机 Go 启动方式](docs/backend/s01-s07.md#本机-go--mysql)直接运行 Go。
+打开 [本机工作台](http://127.0.0.1:8080/)，在首次启动后 30 分钟内用 `.secrets/setup_token` 中的口令创建首个管理员，自行设置账号和密码。后续可在「设置 → 账号 → 重置密码」修改密码。仅启动 API 和依赖时可直接运行 `docker compose up --build -d --wait`。
 
-Compose 默认启动 Redis 并为上传文件创建数据卷。原 Web 使用 `compose.web.yaml` 挂载，公开 HTTPS 使用 `compose.https.yaml`。配置、备份恢复和验收步骤见[部署手册](docs/backend/d01-d09.md)。
+Compose 默认只监听本机。手机或其他电脑接入前请配置 [HTTPS 与访问域名](docs/backend/d01-d09.md)。使用已有 MySQL 可参考[本机 Go 启动方式](docs/backend/s01-s07.md#本机-go--mysql)。Windows 常驻部署另见[工作站示例](docs/runweft-workstation.md)。
 
 ## 连接工作电脑（Connector）
 
 Server 启动后，在要执行任务的电脑上运行本仓库内置的 [RunWeft Connector](connector/README.md)。它负责把工作电脑注册为一台设备，并在本机调用 Codex、Claude、DSH、Pi、CodeBuddy Code 等 Runtime。
 
-环境要求：Python 3.12+ 与 [uv](https://docs.astral.sh/uv/)。以下示例使用 PowerShell 7：
+请先安装 Python 3.12+ 和 [uv](https://docs.astral.sh/uv/)，再使用 PowerShell 7 执行以下命令。
 
 ```powershell
-cd connector
-uv sync
+Set-Location connector
+uv sync --locked
 # 生成六位配对码，然后在网页「设备」→「＋」→「使用配对码」中输入
 uv run anywhere-cli pair http://127.0.0.1:8080 --no-start
 # 配对完成后启动（保持运行）
@@ -111,6 +155,7 @@ python scripts/lab/recovery_demo.py --runs 3
 | 验证对象 | 怎样验证 |
 | --- | --- |
 | Go 服务与真实依赖 | GitHub Actions 配置 MySQL、Redis、RabbitMQ，运行 `go vet ./...` 和 `go test -race -count=1 ./...`。部署作业另验 HTTPS、冻结协议、附件和恢复至新 Compose 项目。[CI 配置](.github/workflows/quality.yml) |
+| 团队与跨设备调用 | [验证步骤](docs/team-orchestration.md#验证与升级)使用两个独立 Connector 和确定性 ACP 程序，检查模型选择、依赖交接、停止与复用。[属性测试清单](docs/regression-properties.md)列出复发风险和对应检查。 |
 | 仓库内 Connector | 在 `connector/` 运行 `uv sync --locked`，再运行 `uv run pytest -q tests/test_acp_preparation_failure.py tests/test_ingest_recovery.py`，核对启动失败、创建修订与摄取失败后的恢复。[测试目录](connector/tests) |
 | 桌面扩展与需求页面 | 仓库根目录运行 `npm ci --prefix integrations/codebuddy-desktop` 和 `npm test`。覆盖授权目录、原生对话绑定、重复请求、部分历史、页面筛选及深链接。[扩展测试](integrations/codebuddy-desktop/bridge.test.js) · [页面测试](tests/requirements.test.mjs) |
 | Timeline 分页负载 | k6 方法在隔离实例分别写入并读回 20 个会话，每个 100 条 1 KiB 消息，再比较读取 50 条历史的延迟和错误率。仓库提供脚本和判定阈值，容量结论需要实际测量。[压测步骤](docs/backend/benchmark.md) |
@@ -120,6 +165,10 @@ python scripts/lab/recovery_demo.py --runs 3
 **部署范围。** 多实例部署时，终端客户端与工作机的 relay 回调需落在同一 Go 实例。单实例恢复实验的样本量和网络条件也限制了可推广的结论。[终端与多实例](docs/backend/s14-s24.md) · [实验范围](docs/backend/recovery-demo.md)
 
 ## 技术文档
+
+- [构建 Web 与桌面工作台](integrations/agents-anywhere/README.md) · [Windows 常驻服务](docs/runweft-workstation.md)
+- [多智能体编排、ACP 与 MCP](docs/team-orchestration.md) · [Agent Platform 集成与迁移](docs/agent-platform.md)
+- [Codex 接管架构审查](docs/runweft-codex-review.md) · [回归测试矩阵](docs/regression-properties.md)
 
 - [零基础学习手册 · S01–S07](docs/learning/backend-s01-s07.md)
 - [零基础学习手册 · S08–S13](docs/learning/backend-s08-s13.md)
@@ -160,7 +209,7 @@ GitHub Pages 使用 `main` 分支根目录发布，`.nojekyll` 保留 ES module 
 
 ## 实现范围与来源
 
-本仓库包含 Go 服务端、RunWeft Connector（执行端）、部署工具、故障恢复实验与 CodeBuddy 桌面扩展。手机 App、可选 Web 工作台沿用 Agents Anywhere 的兼容版本。演示 GIF 根据一次真实 Codex 任务的服务端记录制作，故障实验另用受控 Connector 执行。
+本仓库包含 Go 服务端、RunWeft Connector（执行端）、部署工具、故障恢复实验与 CodeBuddy 桌面扩展。Web 和桌面工作台基于固定的 Agents Anywhere 快照应用[客户端补丁与共享组件](integrations/agents-anywhere/README.md)。手机可访问新版 Web。原生应用的可用功能取决于所安装的客户端版本。演示 GIF 根据一次真实 Codex 任务的服务端记录制作，故障实验另用受控 Connector 执行。
 
 本项目派生自 [Agents Anywhere](https://github.com/anywhere-labs/Agents-Anywhere)（Apache License 2.0）。上游源码固定在[快照 98dd0e6](https://github.com/anywhere-labs/Agents-Anywhere/tree/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008)，`connector/` 即该快照连接器的派生版本。派生说明与上游许可证文本见 [NOTICE](NOTICE)。
 
