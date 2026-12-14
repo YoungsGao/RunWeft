@@ -238,7 +238,9 @@ def validate_codex_executable_path(path: str | None) -> None:
     if path is None:
         return
     candidate = Path(path)
-    if not candidate.is_file() or not os.access(candidate, os.X_OK):
+    # Windows reports X_OK even for a plain text file.
+    unsupported = os.name == "nt" and candidate.suffix.lower() not in {".exe", ".cmd", ".bat", ".com", ".ps1"}
+    if unsupported or not candidate.is_file() or not os.access(candidate, os.X_OK):
         raise RuntimeInvalidRequestError(
             "codexExecutablePath must point to an executable file"
         )

@@ -12,6 +12,11 @@ from typing import Any, Literal, Self
 
 import httpx
 import pytest
+from platform_paths import assert_private_mode
+from pydantic import BaseModel, ValidationError
+from websockets.exceptions import ConnectionClosedError
+from websockets.frames import Close
+
 from connector.core.config import ConnectorConfig
 from connector.local.terminal import TerminalBackend
 from connector.runtime_protocol import (
@@ -83,9 +88,6 @@ from connector.server.runtime_sync import (
     _timeline_sync_notification,
     validation_error_summary,
 )
-from pydantic import BaseModel, ValidationError
-from websockets.exceptions import ConnectionClosedError
-from websockets.frames import Close
 
 
 def test_runtime_sync_validation_error_summary_is_bounded() -> None:
@@ -1082,7 +1084,7 @@ def test_connector_config_saves_and_loads_local_json(tmp_path) -> None:
 
     assert saved_path == path
     assert loaded == config
-    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    assert_private_mode(path.stat().st_mode)
 
 
 def test_connector_coalesces_duplicate_timeline_upserts_within_batch() -> None:
@@ -1934,6 +1936,7 @@ def test_default_runtime_providers_use_new_protocol_providers() -> None:
         "minimax",
         "codebuddy",
         "mimo",
+        "ap-researcher", "ap-architect", "ap-developer", "ap-reviewer", "ap-acceptor",
     )
     assert isinstance(providers[0], CodexProvider)
     assert isinstance(providers[1], ClaudeProvider)
@@ -2994,7 +2997,7 @@ async def _exercise_ingest_rejection_is_explicit() -> None:
 async def _exercise_local_ops(tmp_path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    (workspace / "hello.txt").write_text("hello\n", encoding="utf-8")
+    (workspace / "hello.txt").write_bytes(b"hello\n")
     outside = tmp_path / "outside.txt"
     outside.write_text("outside\n", encoding="utf-8")
 
@@ -3041,7 +3044,7 @@ async def _exercise_local_ops(tmp_path) -> None:
         {
             "root": str(workspace),
             "cwd": str(workspace),
-            "command": "pwd",
+            "command": "cd" if sys.platform == "win32" else "pwd",
             "timeoutMs": 5000,
         },
     )
@@ -3062,7 +3065,7 @@ async def _exercise_local_ops(tmp_path) -> None:
             "sessionId": "sess_1",
             "root": str(workspace),
             "cwd": str(workspace),
-            "command": "pwd",
+            "command": "cd" if sys.platform == "win32" else "pwd",
             "timeoutMs": 5000,
         },
     )
@@ -3268,7 +3271,7 @@ async def _exercise_agent_runtime_turn_rpc(tmp_path) -> None:
 
     assert agent_runtime.started is True
     scope = {"runtime": "codex", "runtimeId": "codex"}
-    assert started == scope
+    assert started == {**scope, "turnId": "turn_agent"}
     assert steered == {**scope, "steered": True}
     assert interrupted == {**scope, "interrupted": True, "alreadyStopped": False}
     assert [call[0] for call in agent_runtime.calls] == [

@@ -96,6 +96,7 @@ func (s *Server) registerSessionRoutes(api, devices *gin.RouterGroup) {
 	g.PATCH("/:session/runtime/selections", s.sessionSelections)
 	g.GET("/:session/runtime/catalogs/model", s.sessionCatalog("runtime.modelCatalog", "catalog"))
 	g.GET("/:session/runtime/catalogs/permission", s.sessionCatalog("runtime.permissionCatalog", "catalog"))
+	g.POST("/:session/runtime/commands", s.executeSessionCommand)
 	g.GET("/:session/runtime/commands", s.sessionCatalog("session.commands", "commands"))
 	s.registerQueueRoutes(g)
 	s.registerPlanRoutes(g)

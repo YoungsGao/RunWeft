@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YoungsGao/agents-anywhere-go/internal/runtimes"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -29,6 +30,7 @@ func (s *Server) legacyCreateSession(start bool) gin.HandlerFunc {
 		if id == "" {
 			id = runtimeType
 		}
+		_, isAP := runtimes.APDisplayName(runtimeType)
 		external, title := jsonText(input["externalSessionId"]), jsonText(input["title"])
 		if connector == "" || projectID == "" || !validRuntimeType(runtimeType) || len(external) > 384 || len(title) > 4096 {
 			fail(c, 422, "connectorId, projectId and runtime are required")
@@ -90,6 +92,16 @@ func (s *Server) legacyCreateSession(start bool) gin.HandlerFunc {
 			fail(c, 422, "invalid initial message or creation intent")
 			return
 		}
+		if isAP {
+			// Bound in-flight AP creation RPCs so bursts wait before allocating
+			// sessions or consuming the Connector's pending request capacity.
+			select {
+			case s.apCreateSlots <- struct{}{}:
+				defer func() { <-s.apCreateSlots }()
+			case <-ctx.Done():
+				return
+			}
+		}
 		scope := "legacy-create|" + owner + "|" + connector + "|" + id
 		var receipt operationReceipt
 		var prior bool
@@ -143,10 +155,18 @@ func (s *Server) legacyCreateSession(start bool) gin.HandlerFunc {
 		result, err := s.deviceRPC(ctx, connector, "session.create", params, 60*time.Second)
 		body := gin.H{"session": s.presentSession(row), "connectorResult": result, "attachments": refs}
 		status := 200
-		if err != nil || !bindingOK(row, result) {
+		if err != nil || !bindingOK(row, result) ||
+			isAP && (result["ok"] != false && jsonText(result["externalSessionId"]) == "" ||
+				result["code"] == "agent_platform_unavailable") {
 			status = 503
 			body = gin.H{"detail": gin.H{"code": "outcome_unknown", "message": "Check the session before creating it again",
 				"sessionId": row.ID, "platformSessionCreated": true, "resultUnknown": true, "retryable": false}}
+		} else if isAP && result["ok"] == false {
+			status = 422
+			if result["code"] == "agent_platform_auth" || result["code"] == "agent_platform_http" {
+				status = 502
+			}
+			body["detail"] = gin.H{"code": result["code"], "message": result["message"], "sessionId": row.ID}
 		} else {
 			s.bindCreatedSession(ctx, row, result)
 			if db.Take(&row, "id = ?", row.ID).Error == nil {

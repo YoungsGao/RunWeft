@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Literal
 
 import psutil
@@ -41,6 +41,16 @@ def source_signature(thread: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
 
 
+def _readonly_uri(database: Path | PureWindowsPath) -> str:
+    # SQLite interprets the extended Win32 prefix as a URI authority ("%3F").
+    # Normalize only local drive paths. Keep the original rollout path for stat.
+    if isinstance(database, PureWindowsPath) and database.drive.startswith("\\\\?\\"):
+        drive = database.drive[4:]
+        if len(drive) == 2 and drive[0].isalpha() and drive[1] == ":":
+            database = PureWindowsPath(str(database)[4:])
+    return database.as_uri() + "?mode=ro"
+
+
 def read_native_thread_activity(
     thread: Mapping[str, Any],
 ) -> NativeThreadActivity | None:
@@ -56,7 +66,7 @@ def read_native_thread_activity(
         return None
     source, thread_id, database_path = native_source
     try:
-        database_uri = database_path.as_uri() + "?mode=ro"
+        database_uri = _readonly_uri(database_path)
         # Connection's own context manager only commits; it never closes the file.
         with closing(sqlite3.connect(database_uri, uri=True, timeout=0.1)) as database:
             row = database.execute(
@@ -202,7 +212,7 @@ def read_history_index(thread: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
     source, thread_id, database_path = native_source
     try:
-        db = sqlite3.connect(database_path.as_uri() + "?mode=ro", uri=True, timeout=0.1)
+        db = sqlite3.connect(_readonly_uri(database_path), uri=True, timeout=0.1)
         try:
             db.execute("BEGIN")
             projection = db.execute("SELECT next_rollout_byte_offset FROM thread_history_projection_state WHERE thread_id=?", (thread_id,)).fetchone()
@@ -261,6 +271,25 @@ def _native_history_source(
     except (OSError, ValueError, TypeError, AttributeError):
         return None
     return source, thread_id, root / "thread_history_1.sqlite"
+
+
+def indexed_turn_offset(thread: Mapping[str, Any], turn_id: str) -> int | None:
+    """Use only an index belonging to the same paginated, unforked rollout."""
+    source = _native_history_source(thread)
+    if source is None:
+        return None
+    stat, thread_id, database = source
+    try:
+        with closing(sqlite3.connect(_readonly_uri(database), uri=True, timeout=0.1)) as db:
+            row = db.execute(
+                "SELECT rollout_byte_offset FROM thread_turns WHERE thread_id=? AND turn_id=?",
+                (thread_id, turn_id),
+            ).fetchone()
+        if row and isinstance(row[0], int) and 0 <= row[0] < stat["size"]:
+            return row[0]
+    except (sqlite3.Error, OSError, ValueError):
+        pass
+    return None
 
 
 def valid_read_state(value: Any, items: Mapping[str, Any]) -> bool:

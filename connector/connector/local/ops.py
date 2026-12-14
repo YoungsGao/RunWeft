@@ -42,6 +42,9 @@ class LocalOps:
     async def read_text(self, params: dict[str, Any]) -> dict[str, Any]:
         return await self.files.read_text(params)
 
+    async def search_files(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await self.files.search_files(params)
+
     async def read_dir(self, params: dict[str, Any]) -> dict[str, Any]:
         return await self.files.read_dir(params)
 

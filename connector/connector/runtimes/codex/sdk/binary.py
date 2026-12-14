@@ -8,6 +8,7 @@ import sys
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
@@ -133,6 +134,38 @@ def codex_runtime_environment(
     return env, shell_path
 
 
+@lru_cache(maxsize=4)
+def _signed_desktop_binary(path: str, mtime: int, size: int) -> bool:
+    # The hash-named install directory changes on Desktop upgrades. Check the
+    # publisher before launching anything in a user-writable directory.
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    script = (
+        "Import-Module ($PSHOME + '/Modules/Microsoft.PowerShell.Security') -ErrorAction Stop; "
+        "$s = Get-AuthenticodeSignature -LiteralPath $env:RUNWEFT_VERIFY_BINARY; "
+        "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.GetNameInfo('SimpleName', $false) "
+        "-eq 'OpenAI OpCo, LLC') {exit 0} else {exit 1}"
+    )
+    return subprocess.run(
+        [str(shell), "-NoProfile", "-NonInteractive", "-Command", script],
+        env={**os.environ, "RUNWEFT_VERIFY_BINARY": path}, timeout=6,
+        capture_output=True, check=False, creationflags=subprocess.CREATE_NO_WINDOW,
+    ).returncode == 0
+
+
+def _workstation_codex() -> str | None:
+    if sys.platform != "win32" or os.getenv("RUNWEFT_CODEX_NATIVE_QUEUE") != "1":
+        return None
+    try:
+        root = Path(os.environ["LOCALAPPDATA"]) / "OpenAI/Codex/bin"
+        for path in sorted(root.glob("*/codex.exe"), key=lambda p: p.stat().st_mtime_ns, reverse=True):
+            stat = path.stat()
+            if _signed_desktop_binary(str(path), stat.st_mtime_ns, stat.st_size):
+                return str(path)
+    except (KeyError, OSError, subprocess.TimeoutExpired):
+        logger.debug("Desktop Codex unavailable, checking system PATH")
+    return None
+
+
 def select_codex_runtime_binary(
     mode: CodexRuntimeBinaryMode,
     environment: Mapping[str, str],
@@ -149,7 +182,7 @@ def select_codex_runtime_binary(
     source: CodexRuntimeBinarySource = "configured"
     reason = "system Codex disabled by useSystemCodex"
     if candidate is None and mode == "prefer_system":
-        candidate = find_executable_on_path("codex", environment.get("PATH"))
+        candidate = _workstation_codex() or find_executable_on_path("codex", environment.get("PATH"))
         source = "system"
         reason = "system codex binary was not found on PATH"
 

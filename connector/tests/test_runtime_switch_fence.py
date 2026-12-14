@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from platform_paths import assert_private_mode
 
 from connector.core.config import ConnectorConfig
 from connector.runtime_protocol import (
@@ -567,7 +568,7 @@ def test_fence_survives_a_connector_restart(tmp_path: Path) -> None:
         gateway_config(), CODEX_MODEL_CONNECTION
     )
     assert "sk-test-1" not in path.read_text(encoding="utf-8")
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert_private_mode(stat.S_IMODE(path.stat().st_mode))
     assert list(directory.glob("*.tmp")) == []
 
     asyncio.run(second_process())

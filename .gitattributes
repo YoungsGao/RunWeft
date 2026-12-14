@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Unified diff context lines keep a single space for empty source lines.
+integrations/agents-anywhere/*.patch text eol=lf whitespace=-blank-at-eol

@@ -31,6 +31,7 @@ def decode_selection(value):
 
 def model_catalog(snapshot, runtime: str) -> RuntimeModelCatalog:
     """Keep ACP selections typed until the shared wire projection."""
+    defaults = {option.get("category"): option.get("currentValue") for option in snapshot.options}
     efforts = [
         value
         for option in snapshot.options
@@ -42,11 +43,13 @@ def model_catalog(snapshot, runtime: str) -> RuntimeModelCatalog:
         RuntimeModelItem(
             id=value["value"],
             title=value["name"],
+            default=value["value"] == defaults.get("model"),
             selection_id=value["value"],
             reasoning_items=tuple(
                 RuntimeReasoningItem(
                     id=effort["value"],
                     title=effort["name"],
+                    default=effort["value"] == defaults.get("effort"),
                     selection_id=selection_id(value["value"], effort["value"]),
                 )
                 for effort in efforts

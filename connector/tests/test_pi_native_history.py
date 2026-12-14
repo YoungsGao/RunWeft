@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from acp import RequestError
+from platform_paths import link_path
 
 from connector.runtimes.acp.domain.definitions import AcpError
 from connector.runtimes.acp.infrastructure.acp.client import AgentClient
@@ -100,7 +101,7 @@ def test_history_symlink_cannot_escape_source(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     link = source / "escape.jsonl"
-    link.symlink_to(outside)
+    link = link_path(link, outside)
     with pytest.raises(AcpError, match="超出"):
         read_history(link, (source,))
 
@@ -277,6 +278,57 @@ def test_legacy_repeated_messages_have_distinct_stable_identities(tmp_path):
     assert len({item["id"] for item in items}) == len(items) == 4
 
 
+def test_thinking_blocks_project_as_reasoning(tmp_path):
+    path = history_file(tmp_path, tmp_path)
+    entry = {
+        "type": "message",
+        "id": "assistant-thought",
+        "parentId": "user1",
+        "message": {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "weighing the options"},
+                {"type": "text", "text": "final answer"},
+            ],
+        },
+    }
+    with path.open("a") as output:
+        output.write(json.dumps(entry) + "\n")
+    items = timeline(read_history(path, (tmp_path,)), "platform")
+    reasoning, answer = items[-2], items[-1]
+    assert reasoning["type"] == "system"
+    assert reasoning["role"] == "system"
+    assert reasoning["content"]["kind"] == "reasoning"
+    assert reasoning["content"]["format"] == "markdown"
+    assert reasoning["content"]["text"] == "weighing the options"
+    assert "isThinking" not in reasoning["content"]
+    assert answer["type"] == "message"
+    assert answer["role"] == "assistant"
+    assert answer["content"]["kind"] == "markdown"
+    assert answer["content"]["text"] == "final answer"
+
+
+def test_thinking_projection_keeps_item_identity(tmp_path):
+    from connector.runtimes.acp.domain.definitions import fingerprint
+
+    path = history_file(tmp_path, tmp_path)
+    entry = {
+        "type": "message",
+        "id": "assistant-thought",
+        "parentId": "user1",
+        "message": {
+            "role": "assistant",
+            "content": [{"type": "thinking", "thinking": "weighing the options"}],
+        },
+    }
+    with path.open("a") as output:
+        output.write(json.dumps(entry) + "\n")
+    item = timeline(read_history(path, (tmp_path,)), "platform")[-1]
+    # Identity is derived from the source entry and block index only, so a
+    # projection change re-upserts the same timeline item instead of adding one.
+    assert item["id"] == fingerprint(["platform", "pi", "assistant-thought", 0])
+
+
 def test_native_user_correlation_survives_canonical_projection(tmp_path):
     path = history_file(tmp_path, tmp_path)
     entry = {
@@ -341,7 +393,7 @@ def test_local_cli_binds_its_own_exported_sdk(tmp_path, monkeypatch):
     target.write_text("// native CLI")
     (tmp_path / "bin").mkdir()
     cli = tmp_path / "bin/pi"
-    cli.symlink_to(target)
+    cli = link_path(cli, target)
     node = tmp_path / "bin/node"
     node.write_text("// node")
     monkeypatch.setattr(
@@ -356,7 +408,7 @@ def test_local_cli_binds_its_own_exported_sdk(tmp_path, monkeypatch):
     assert installation.sdk == sdk
     assert installation.cli == target
     # An arbitrary wrapper is not evidence that the active Node's other Pi is the same installation.
-    cli.unlink()
+    cli = tmp_path / "bin/other-pi"
     cli.write_text('#!/bin/sh\nexec some-other-pi "$@"\n')
     with pytest.raises(AcpError, match="无法将此 pi 入口绑定"):
         resolve_local({})

@@ -1,5 +1,6 @@
 import asyncio
 import os
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -74,6 +75,29 @@ def test_full_copy_once_isolation_and_flush(tmp_path, monkeypatch):
         _, another_kv = another_connector.prepare("other-connector", "rti_a")
         assert another_kv.get("same-key") is None
     asyncio.run(run())
+
+
+def test_prepare_retries_a_transient_windows_directory_lock(tmp_path, monkeypatch):
+    manager = RuntimeStorageManager(JsonSyncStateStore(tmp_path / "state.json"))
+    rename = Path.rename
+    attempts = 0
+
+    def blocked_once(directory, target):
+        nonlocal attempts
+        if target.name == "rti_a":
+            attempts += 1
+            if attempts == 1:
+                assert not target.exists()
+                error = PermissionError("temporary directory lock")
+                error.winerror = 5
+                raise error
+        return rename(directory, target)
+
+    monkeypatch.setattr(Path, "rename", blocked_once)
+    state, kv = manager.prepare("conn", "rti_a")
+    assert attempts == 2
+    assert state.path.is_file() and kv.path.is_file()
+    assert not list(state.path.parent.parent.glob(".rti_a-*"))
 
 
 def test_copy_failure_can_retry_without_publishing_partial_directory(tmp_path, monkeypatch):

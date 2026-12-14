@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 from weakref import WeakValueDictionary
@@ -63,6 +64,7 @@ from connector.runtimes.codex.ipc import (
     CodexIpcTurnController,
     FollowedThread,
     desktop_app,
+    local_owner,
     thread_snapshot_from_conversation_state,
 )
 from connector.runtimes.codex.ipc import deeplink as ipc_deeplink
@@ -72,7 +74,6 @@ from connector.runtimes.codex.notifications import CodexNotificationProjector
 from connector.runtimes.codex.notifications.projector import notification_event
 from connector.runtimes.codex.sdk.runtime_client import (
     CodexCompactResult,
-    CodexModelListResult,
     CodexRuntimeClient,
 )
 from connector.runtimes.codex.sessions.reader import CodexSessionReader
@@ -154,7 +155,7 @@ class CodexRuntime(AgentRuntime):
         self._catalogs = CodexCatalogReader(
             config=self.config,
             ensure_started=self.start,
-            get_model_list_result=self._get_model_list_result,
+            get_model_list_result=self._lifecycle.models,
         )
         self._session_reader = CodexSessionReader(
             host=self.host,
@@ -348,6 +349,16 @@ class CodexRuntime(AgentRuntime):
             thread_id = state.external_session_id if state is not None else None
         return controller.attached_thread(thread_id)
 
+    def _external_text_only(self, thread_id: str) -> bool:
+        """An external lock plus offline IPC permits text, not settings changes."""
+        return bool(
+            os.getenv("RUNWEFT_CODEX_NATIVE_QUEUE") == "1"
+            and self.safe_ipc_write_routing and self.ipc_service
+            and not (self.ipc and self.ipc.initialized)
+            and not (self.ipc_owner and self.ipc_owner.owns(thread_id))
+            and self.ipc_service.thread_is_held(thread_id)
+        )
+
     async def _ipc_route_for_write(
         self,
         session_id: str,
@@ -406,6 +417,13 @@ class CodexRuntime(AgentRuntime):
                 started_at=started_at,
             )
         if not getattr(client, "initialized", True):
+            if os.getenv("RUNWEFT_CODEX_NATIVE_QUEUE") == "1":
+                # A separate Desktop may never start an IPC router. The lock
+                # is authoritative; never attempt thread/resume in this case.
+                return _CodexIpcWriteRoute(
+                    kind="blocked", code="codex_external_writer", status="offline",
+                    message="原窗口控制此会话。可发送纯文本，设置和其他操作请在原窗口完成。",
+                )
             remaining = max(0.0, deadline - loop.time())
             try:
                 await client.wait_until_initialized(
@@ -745,6 +763,18 @@ class CodexRuntime(AgentRuntime):
                 message="codex_app_not_running",
                 result={"deeplink": url, "executionState": "completed"},
             )
+        # A disconnected follower cannot attach. Open exactly once, without
+        # waiting for discovery or raising a second copy of the window.
+        if self.ipc and not getattr(self.ipc, "initialized", True):
+            if await ipc_deeplink.open_deeplink(url):
+                return RuntimeCommandResult(
+                    command=OPEN_IN_CODEX_APP,
+                    result={"deeplink": url, "attached": False, "executionState": "completed"},
+                )
+            return RuntimeCommandResult(
+                command=OPEN_IN_CODEX_APP, ok=False, code="command_error",
+                message="Could not open the Codex deep link.",
+            )
         thread = await self._ipc_handoff_to_desktop(thread_id)
         if thread is None and not await ipc_deeplink.open_deeplink(url):
             return RuntimeCommandResult(
@@ -814,20 +844,35 @@ class CodexRuntime(AgentRuntime):
             force,
         )
 
+    async def list_changed_session_history(self) -> tuple[SessionMeta, ...]:
+        return await self._session_reader.list_changed_session_history()
+
     async def get_session_state(
         self,
         session_id: str,
         external_session_id: str | None = None,
+        *,
+        read_missing: bool = True,
     ) -> SessionState | None:
         await self._bind_state_session(session_id, external_session_id)
         # Reads never resume: thread/resume takes the writer lock and would lock
         # Codex Desktop out of a thread that AA only displayed or synced.
         expected = self._session_states.get(session_id)
         state = await self._session_reader.get_session_state(
-            session_id,
-            external_session_id,
+            session_id, external_session_id, read_missing=read_missing,
         )
-        return await self._turns.reconcile_history_state(state, expected)
+        limited = bool(external_session_id and self._external_text_only(external_session_id))
+
+        def with_route(value: SessionState | None) -> SessionState | None:
+            if value and value.external_session_id == external_session_id and (
+                bool(value.metadata.get("externalTextOnly")) != limited
+            ):
+                return replace(value, metadata={**value.metadata, "externalTextOnly": limited})
+            return value
+
+        # Both streamed updates and cold reads must carry the same route.
+        observed = await self._turns.reconcile_history_state(with_route(state), expected)
+        return with_route(observed)
 
     async def get_session_notices(
         self,
@@ -846,29 +891,44 @@ class CodexRuntime(AgentRuntime):
         session_id: str,
         external_session_id: str | None = None,
     ) -> RuntimeCapabilitySet:
-        """Report session capabilities from facts already known to this process.
-
-        Availability depends on the cached session status, the active-turn fact and
-        the native thread binding. A cold thread read here would fetch selections
-        this set never uses, so the cache is the only state source.
-        """
-
+        """Use the same ownership snapshot as pushed capability updates."""
         await self._bind_state_session(session_id, external_session_id)
         state = self._session_states.get(session_id)
+        if external_session_id and os.getenv("RUNWEFT_CODEX_OWNER_TOKEN_FILE"):
+            # Native activity can change without an SDK notification between snapshots.
+            state = await self.get_session_state(session_id, external_session_id)
         if state is None and external_session_id is not None:
             state = self._session_states.get_by_external_session_id(
                 external_session_id
             )
-        context = codex_capability_context(
-            connector_id=self.host.connector_id,
-            revision=self.config.revision,
-            client_available=self.client is not None,
-            session_id=session_id,
-            external_session_id=external_session_id,
-            state=state,
-            has_active_turn=session_id in self._active_turn_ids,
+        return await self._control_snapshot(session_id, external_session_id, state)
+
+    async def _control_snapshot(
+        self, session_id: str, thread_id: str | None, state: SessionState | None,
+    ) -> RuntimeCapabilitySet:
+        active = self._active_turn_ids.get(session_id)
+        ctx = codex_capability_context(
+            connector_id=self.host.connector_id, revision=self.config.revision,
+            client_available=self.client is not None, session_id=session_id,
+            external_session_id=thread_id, state=state, has_active_turn=bool(active),
         )
-        return codex_session_capabilities(context)
+        if not os.getenv("RUNWEFT_CODEX_OWNER_TOKEN_FILE") or not thread_id:
+            return codex_session_capabilities(replace(ctx, turn_id=active or ctx.turn_id))
+        attached = self._ipc_attached_thread(session_id, thread_id) is not None
+        limited = not attached and self._external_text_only(thread_id)
+        native = bool(state and state.metadata.get("source") == "codex.thread_history.state"
+                      and ctx.status == "running" and ctx.turn_id and not active)
+        managed = False
+        if not attached and (native or limited):
+            probe = await local_owner.control(thread_id, turn_id=ctx.turn_id if native else None, probe=True)
+            managed = bool(probe and probe.ok)
+        # A stale SDK handle must never enable steer/stop on a private owner.
+        ctx = replace(
+            ctx, ipc_attached=attached, managed_owner=managed, external_text_only=limited or native and not attached,
+            native_interrupt=managed and native, has_active_turn=bool(active and not limited),
+            turn_id=active if active and not limited else ctx.turn_id,
+        )
+        return codex_session_capabilities(ctx)
 
     async def publish_runtime_capabilities(self) -> None:
         """Publish current runtime-scoped capabilities.
@@ -891,16 +951,9 @@ class CodexRuntime(AgentRuntime):
         - sends a session capability update through the host client
         """
 
-        context = codex_capability_context(
-            connector_id=self.host.connector_id,
-            revision=self.config.revision,
-            client_available=self.client is not None,
-            session_id=state.session_id,
-            external_session_id=state.external_session_id,
-            state=state,
-            has_active_turn=state.session_id in self._active_turn_ids,
-        )
-        await self.host.session_capabilities_update(codex_session_capabilities(context))
+        snapshot = await self._control_snapshot(state.session_id, state.external_session_id, state)
+        if self._session_states.get(state.session_id) is state:
+            await self.host.session_capabilities_update(snapshot)
         if self.ipc_owner is not None:
             self.ipc_owner.notify_state(state)
 
@@ -996,30 +1049,29 @@ class CodexRuntime(AgentRuntime):
     ) -> RuntimeOperationResult:
         _ = cwd
         await self._bind_state_session(session_id, external_session_id)
-        route = await self._ipc_route_for_write(session_id, external_session_id)
-        if route.kind == "blocked":
-            return self._ipc_blocked_operation(route, external_session_id)
-        if route.thread is not None:
+        # Only a definite non-delivery permits a second route lookup.
+        for attempt in range(2):
+            route = await self._ipc_route_for_write(session_id, external_session_id)
+            if route.kind == "blocked":
+                if external_session_id and not attachments and client_message_id:
+                    if selections and not await self._matches_external_settings(
+                        session_id, external_session_id, selections,
+                    ):
+                        return self._ipc_blocked_operation(route, external_session_id)
+                    delivered = await self._send_external(external_session_id, content, client_message_id)
+                    if delivered is not None:
+                        return delivered
+                return self._ipc_blocked_operation(route, external_session_id)
+            if route.thread is None:
+                break
             controller = self._ipc_controller()
             assert controller is not None
             result = await controller.start_turn(
-                session_id=session_id,
-                thread=route.thread,
-                content=content,
-                attachments=attachments,
-                client_message_id=client_message_id,
+                session_id=session_id, thread=route.thread, content=content,
+                attachments=attachments, client_message_id=client_message_id,
             )
-            if result.code != "codex_ipc_no_client_found":
+            if attempt or result.code != "codex_ipc_no_client_found":
                 return result
-            # Retry only a definite non-delivery, never a timeout/unknown result.
-            route = await self._ipc_route_for_write(session_id, external_session_id)
-            if route.kind == "blocked":
-                return self._ipc_blocked_operation(route, external_session_id)
-            if route.thread is not None:
-                return await controller.start_turn(
-                    session_id=session_id, thread=route.thread, content=content,
-                    attachments=attachments, client_message_id=client_message_id,
-                )
         return await self._turns.start_turn(
             session_id=session_id,
             external_session_id=external_session_id,
@@ -1029,6 +1081,58 @@ class CodexRuntime(AgentRuntime):
             client_message_id=client_message_id,
         )
 
+    async def _matches_external_settings(
+        self, session_id: str, thread_id: str, requested: Mapping[str, str | None],
+    ) -> bool:
+        # Older clients can echo the displayed selection before each send.
+        # Never silently discard a reset, an actual edit or a pending local override.
+        if not requested or any(key not in {"model", "permission"} or not value
+                                for key, value in requested.items()):
+            return False
+        state = await self.get_session_state(session_id, thread_id)
+        if state is None or state.external_session_id != thread_id or state.metadata.get("pendingSelectionScopes"):
+            return False
+        actual = await self._session_reader.read_session_selections(thread_id, state.metadata.get("turn_id"))
+        return all(actual.get(key) == value for key, value in requested.items())
+
+    async def _send_external(
+        self, thread_id: str, text: str, message_id: str,
+    ) -> RuntimeOperationResult | None:
+        result = await local_owner.control(thread_id, text=text, message_id=message_id)
+        if result is None and os.getenv("RUNWEFT_CODEX_NATIVE_QUEUE") == "1":
+            enqueue = getattr(self.client, "enqueue_external", None)
+            if not callable(enqueue):
+                return None
+            try:
+                receipt = await enqueue(thread_id, text, message_id)
+            except Exception:  # noqa: BLE001 - never retry an uncertain native enqueue
+                return RuntimeOperationResult(
+                    False, "native_queue_unconfirmed", "未收到 Codex 排队回执，请先检查原会话再重试。",
+                )
+            result = RuntimeOperationResult(result={
+                "externalSessionId": thread_id, "nativeQueueId": receipt,
+                "transport": "codex.native_queue",
+            })
+        if result is not None and result.ok:
+            logger.info("external Codex message accepted thread={} transport={}", thread_id, result.result.get("transport"))
+            # Native queue echoes clientId. Binding by text would mistake
+            # older identical messages for proof that this submission began.
+            if not result.result.get("nativeQueueId"):
+                self._pending_messages.register(thread_id, message_id, text, turn_id=result.result.get("turnId"))
+        return result
+
+    def _turn_changed(self, session_id: str, expected: str | None, *, native: bool = False) -> RuntimeOperationResult | None:
+        if not expected:
+            return None
+        current = self._active_turn_ids.get(session_id)
+        if not current and native:
+            state = self._session_states.get(session_id)
+            if state and state.status in {"running", "waiting", "waiting_approval", "blocked"}:
+                current = state.metadata.get("turn_id")
+        if current != expected:
+            return RuntimeOperationResult(False, "turn_changed", "回合已变化，请刷新后再操作。")
+        return None
+
     async def steer_turn(
         self,
         session_id: str,
@@ -1036,9 +1140,12 @@ class CodexRuntime(AgentRuntime):
         content: str,
         attachments: tuple[RuntimeAttachment, ...] = (),
         client_message_id: str | None = None,
+        *, expected_turn_id: str | None = None,
     ) -> RuntimeOperationResult:
         await self._bind_state_session(session_id, external_session_id)
         route = await self._ipc_route_for_write(session_id, external_session_id)
+        if changed := self._turn_changed(session_id, expected_turn_id):
+            return changed
         if route.kind == "blocked":
             return self._ipc_blocked_operation(route, external_session_id)
         if route.thread is not None:
@@ -1063,14 +1170,17 @@ class CodexRuntime(AgentRuntime):
         self,
         session_id: str,
         reason: str | None = None,
+        *, expected_turn_id: str | None = None,
     ) -> RuntimeOperationResult:
+        if changed := self._turn_changed(session_id, expected_turn_id, native=True):
+            return changed
         pause_error = None
         if self.goals is not None:
             try:
                 await self.goals.pause_before_stop(session_id)
             except Exception as error:  # noqa: BLE001 - interruption remains available after a failed pause
                 pause_error = error
-        result = await self._interrupt_session(session_id, reason)
+        result = await self._interrupt_session(session_id, reason, expected_turn_id)
         if pause_error is not None:
             return RuntimeOperationResult(
                 ok=False,
@@ -1081,14 +1191,39 @@ class CodexRuntime(AgentRuntime):
         return result
 
     async def _interrupt_session(
-        self, session_id: str, reason: str | None = None,
+        self, session_id: str, reason: str | None = None, expected_turn_id: str | None = None,
     ) -> RuntimeOperationResult:
         cached = self._session_states.get(session_id)
         if cached is not None:
-            state = await self.get_session_state(session_id, cached.external_session_id)
+            state = await self.get_session_state(session_id, cached.external_session_id, read_missing=False)
+            if changed := self._turn_changed(session_id, expected_turn_id, native=True):
+                return changed
+            if (
+                state is not None and state.status == "running"
+                and state.metadata.get("source") == "codex.thread_history.state"
+                and session_id not in self._active_turn_ids
+                and state.external_session_id and state.metadata.get("turn_id")
+            ):
+                if cached.status == "running" and cached.metadata.get("turn_id") and (
+                    cached.external_session_id != state.external_session_id
+                    or cached.metadata["turn_id"] != state.metadata["turn_id"]
+                ):
+                    return RuntimeOperationResult(False, "turn_changed", "回合已经变化，请刷新后再操作。")
+                result = await local_owner.control(
+                    state.external_session_id, turn_id=str(state.metadata["turn_id"]),
+                )
+                if result is not None:
+                    return result
+                if self._ipc_attached_thread(session_id, state.external_session_id) is None:
+                    return RuntimeOperationResult(
+                        False, "codex_owner_unavailable",
+                        "此回合由独立窗口控制。请在原窗口停止，或通过 RunWeft 本地终端启动可接管回合。",
+                    )
             if state is not None and state.status == "idle" and session_id not in self._active_turn_ids:
                 return await self._turns.interrupt_session(session_id=session_id, reason=reason)
         route = await self._ipc_route_for_write(session_id)
+        if changed := self._turn_changed(session_id, expected_turn_id):
+            return changed
         if route.kind == "blocked":
             return self._ipc_blocked_operation(route, None)
         if route.thread is not None:
@@ -1098,6 +1233,8 @@ class CodexRuntime(AgentRuntime):
             if result.code != "codex_ipc_no_client_found":
                 return result
             route = await self._ipc_route_for_write(session_id)
+            if changed := self._turn_changed(session_id, expected_turn_id):
+                return changed
             if route.kind == "blocked":
                 return self._ipc_blocked_operation(route, None)
             if route.thread is not None:
@@ -1116,6 +1253,13 @@ class CodexRuntime(AgentRuntime):
         await self._bind_state_session(session_id, external_session_id)
         route = await self._ipc_route_for_write(session_id, external_session_id)
         if route.kind == "blocked":
+            if external_session_id and await self._matches_external_settings(
+                session_id, external_session_id, selections,
+            ):
+                return RuntimeOperationResult(result={
+                    "updated": False, "applied": True, "externalSessionId": external_session_id,
+                    "selections": dict(selections),
+                })
             return self._ipc_blocked_operation(route, external_session_id)
         if route.thread is not None:
             controller = self._ipc_controller()
@@ -1307,9 +1451,6 @@ class CodexRuntime(AgentRuntime):
                 thread_id = None
             if thread_id:
                 self.ipc_owner.notify_thread(thread_id)
-
-    def _get_model_list_result(self) -> CodexModelListResult | None:
-        return self._lifecycle.model_list_result
 
 
 def _followed(follower: Any, thread_id: str) -> bool:

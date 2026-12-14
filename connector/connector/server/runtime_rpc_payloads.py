@@ -186,6 +186,22 @@ class DeferredServerPayload(dict[str, Any]):
     """Owned notification snapshot awaiting projection after coalescing."""
 
 
+def _needs_turn_reference(value: Mapping[str, Any]) -> bool:
+    # Only an opaque id crosses the boundary. Raw turn objects stay local.
+    if not isinstance(value.get("turnId"), str):
+        return False
+    if value.get("threadId") and value.get("sendMode") in ("direct", "native_queue"):
+        return "settingsWritable" in value and "interrupt" in value
+    source = value.get("source")
+    return (
+        value.get("type") == "message"
+        and value.get("role") == "user"
+        and isinstance(source, Mapping)
+        and source.get("runtime") == "codex"
+        and bool(source.get("clientMessageId"))
+    )
+
+
 def server_payload_without_turn_data(value: Any) -> Any:
     """Remove runtime-owned turn details from data crossing into Server.
 
@@ -197,11 +213,25 @@ def server_payload_without_turn_data(value: Any) -> Any:
     if isinstance(value, str):
         return replace_lone_surrogates(value)
     if isinstance(value, Mapping):
-        return {
+        projected = {
             replace_lone_surrogates(key): server_payload_without_turn_data(item)
             for key, item in value.items()
             if key not in {"turnId", "turn_id"}
+            or (key == "turnId" and _needs_turn_reference(value))
         }
+        # Keep pushed state consistent with session.state RPC. Without the
+        # matching id the composer treats a fresh control snapshot as stale.
+        if (
+            value.get("runtime") == "codex"
+            and value.get("externalSessionId")
+            and value.get("sessionId")
+            and "status" in value
+            and isinstance(value.get("metadata"), Mapping)
+        ):
+            reference = value["metadata"].get("turn_id")
+            if isinstance(reference, str):
+                projected["metadata"]["turn_id"] = replace_lone_surrogates(reference)
+        return projected
     if isinstance(value, (list, tuple)):
         return [server_payload_without_turn_data(item) for item in value]
     return value

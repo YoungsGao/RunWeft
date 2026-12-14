@@ -10,8 +10,10 @@ from connector.runtimes.acp.profiles.minimax.definition import MINIMAX
 from connector.runtimes.acp.profiles.opencode.definition import OPENCODE
 from connector.runtimes.acp.profiles.pi.provider import pi_acp_provider
 from connector.runtimes.acp.provider import AcpAgentProvider
+from connector.runtimes.ap_agent import ROLES, AgentPlatformProvider
 from connector.runtimes.claude.provider import ClaudeProvider
 from connector.runtimes.codex.provider import CodexProvider
+from connector.runtimes.custom_agents import local_agents
 from connector.runtimes.dsh.provider import DshProvider
 
 
@@ -28,4 +30,6 @@ def default_runtime_providers() -> tuple[RuntimeProvider, ...]:
         AcpAgentProvider(MINIMAX),
         AcpAgentProvider(CODEBUDDY),
         AcpAgentProvider(MIMO),
+        *(AgentPlatformProvider(role) for role in ROLES),
+        *local_agents(),
     )

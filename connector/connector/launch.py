@@ -91,11 +91,6 @@ def _powershell_invoke_script(path: str, args: list[str]) -> str:
     return " ".join(["&", _powershell_quote(path), *(_powershell_quote(arg) for arg in args)])
 
 
-def _cmd_quote(value: str) -> str:
-    escaped = value.replace('"', r'\"')
-    return f'"{escaped}"'
-
-
 def _powershell_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 

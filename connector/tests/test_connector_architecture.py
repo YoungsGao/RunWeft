@@ -59,19 +59,11 @@ FORBIDDEN_ACTIVE_CODEX_TOKENS = {
 
 
 def _active_python_files() -> list[Path]:
-    return [
-        path
-        for path in CONNECTOR_PACKAGE.rglob("*.py")
-        if "_reference" not in path.relative_to(CONNECTOR_PACKAGE).parts
-    ]
+    return list(CONNECTOR_PACKAGE.rglob("*.py"))
 
 
 def _active_test_files() -> list[Path]:
-    return [
-        path
-        for path in TESTS_PACKAGE.rglob("*.py")
-        if "_reference" not in path.relative_to(TESTS_PACKAGE).parts
-    ]
+    return list(TESTS_PACKAGE.rglob("*.py"))
 
 
 def _imported_modules(path: Path) -> list[str]:
@@ -97,7 +89,7 @@ def test_active_connector_code_does_not_import_deprecated_root_modules() -> None
     for path in _active_python_files():
         for module in _imported_modules(path):
             if module in FORBIDDEN_ACTIVE_IMPORTS or module.startswith(
-                "connector._reference"
+                ("connector._reference", "connector._deprecated")
             ):
                 relative_path = path.relative_to(CONNECTOR_PACKAGE.parent)
                 violations.append(f"{relative_path}: imports {module}")

@@ -1,0 +1,26 @@
+agent_platform:
+  endpoint: http://localhost:8000
+  api_key: ${AGENT_PLATFORM_API_KEY}
+  # The current Agent Platform uses AP_HOME/ap.db. Set this to the actual SQLite file.
+  sqlite_path: 'D:\agent-platform\data\ap.db'
+  runtime_instances:
+    - type: ap-researcher
+      enabled: true
+      budget_per_request: 100
+      wsl_paths: true
+    - type: ap-architect
+      enabled: true
+      budget_per_request: 100
+      wsl_paths: true
+    - type: ap-developer
+      enabled: true
+      budget_per_request: 100
+      wsl_paths: true
+    - type: ap-reviewer
+      enabled: true
+      budget_per_request: 100
+      wsl_paths: true
+    - type: ap-acceptor
+      enabled: true
+      budget_per_request: 100
+      wsl_paths: true

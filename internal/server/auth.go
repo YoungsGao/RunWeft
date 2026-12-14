@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/net/idna"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -346,12 +347,82 @@ func (s *Server) login(c *gin.Context) {
 		fail(c, 401, "invalid credentials")
 		return
 	}
-	response, err := createAuth(db, u)
+	// A concurrent password change must not issue a fresh session for the old hash.
+	var response authResponse
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var current user
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
+			Take(&current, "id = ? AND disabled = FALSE AND password_hash = ?", u.ID, u.PasswordHash).Error; err != nil {
+			return err
+		}
+		var err error
+		response, err = createAuth(tx, current)
+		return err
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		fail(c, 401, "invalid credentials")
+		return
+	}
 	if err != nil {
 		s.databaseError(c, err)
 		return
 	}
 	c.JSON(200, response)
+}
+
+// Self-service only. The signed-in client derives the verifier locally and
+// keeps its current access token. Email-based recovery is a separate flow.
+func (s *Server) changePassword(c *gin.Context) {
+	noCache(c)
+	var input struct {
+		Verifier *string `json:"newPasswordVerifier"`
+		Salt     string  `json:"newPasswordSalt"`
+	}
+	if !jsonInputLimit(c, &input, '{', 4096) {
+		return
+	}
+	if input.Verifier == nil {
+		missing(c, "body", "newPasswordVerifier")
+		return
+	}
+	salt, hash, err := s.makePassword(credentials{Verifier: input.Verifier, Salt: input.Salt})
+	if err != nil {
+		fail(c, 422, err.Error())
+		return
+	}
+	token, _ := bearer(c)
+	id := caller(c).ID
+	err = s.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		var u user
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			Take(&u, "id = ? AND disabled = FALSE", id).Error; err != nil {
+			return err
+		}
+		// Another session may have revoked this token while we waited for the lock.
+		var current userToken
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Take(&current, "user_id = ? AND token_hash = ? AND kind = 'access' AND expires_at > ?", id, digest(token), clock()).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&u).UpdateColumns(map[string]any{"password_salt": salt, "password_hash": hash}).Error; err != nil {
+			return err
+		}
+		for _, model := range []any{&oauthCode{}, &mobileLogin{}, &wsTicket{}} {
+			if err := tx.Where("user_id = ?", id).Delete(model).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Where("user_id = ? AND token_hash <> ?", id, current.TokenHash).Delete(&userToken{}).Error
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		fail(c, 401, "invalid user access token")
+		return
+	}
+	if err != nil {
+		s.databaseError(c, err)
+		return
+	}
+	c.Status(204)
 }
 
 func (s *Server) me(c *gin.Context) {

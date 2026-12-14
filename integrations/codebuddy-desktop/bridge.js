@@ -65,6 +65,10 @@ async function post(address, route, data, authorization, signal) {
   return response.json();
 }
 
+function deliveredUser(items, turn) {
+  return items.find(item => item.role === 'user' && item.orderSeq > turn.after && item.contentHash === turn.hash);
+}
+
 class DesktopSession {
   constructor(connectorId, binding, host, abort) {
     this.binding = binding;
@@ -98,15 +102,11 @@ class DesktopSession {
     const data = await snapshot(this.binding.dir, this.sid);
     const { items, requests } = data;
     const turn = this.host.get(this.journalKey);
-    const arrive = turn && !turn.arrived && items.find(i =>
-      i.role === 'user' && i.orderSeq > turn.after && i.contentHash === turn.hash);
-    if (arrive) {
-      arrive.source.clientMessageId = turn.client;
-      await this.host.save(this.journalKey, { ...turn, arrived: true });
+    const user = turn && deliveredUser(items, turn);
+    if (user) {
+      user.source.clientMessageId = turn.client;
+      if (!turn.arrived) await this.host.save(this.journalKey, { ...turn, arrived: true });
     }
-    const user = arrive || (turn && items.find(i =>
-      i.role === 'user' && i.contentHash === turn.hash && (i.source?.clientMessageId === turn.client ||
-        (turn.arrived && i.orderSeq > turn.after))));
     const changed = items.filter(i => this.seen.get(i.id) !== i.revision);
     for (let n = 0; n < changed.length; n += 30) {
       const batch = changed.slice(n, n + 30);
@@ -178,26 +178,30 @@ class DesktopSession {
       if (prior?.client === p.clientMessageId) {
         if (prior.hash !== hash(p.content)) throw new Error('已有派发记录，请检查桌面会话');
         if (prior.done || prior.arrived) return { ok: true };
-        // 已尝试派发但桌面始终没有出现这条消息：核对后重发，桥接与桌面的
-        // file lock 保证同一时刻只有一个窗口写入。
-        if (prior.sent && Date.now() - prior.at < 15000) throw new Error('消息正在派发，请稍候');
       }
       const waiting = prior && !prior.done && !prior.arrived && prior.client !== p.clientMessageId;
       if (waiting) throw new Error('请等待上一轮桌面对话完成');
       const data = await snapshot(this.binding.dir, this.sid);
+      // A retry can beat the next background poll after the IDE lost its reply.
+      if (prior?.client === p.clientMessageId) {
+        if (deliveredUser(data.items, prior)) {
+          await this.host.save(this.journalKey, { ...prior, arrived: true });
+          return { ok: true };
+        }
+        if (data.incomplete || (prior.sent && Date.now() - prior.at < 15000))
+          throw new Error('消息正在派发，请稍候');
+      }
       if (data.busy || data.waiting || (!this.binding.explicit && await this.host.active() !== this.binding.id))
         throw new Error('请在桌面打开绑定的对话并等待空闲');
       if (this.abort.signal.aborted) throw new Error('共享已停止');
       const journal = { client: p.clientMessageId, hash: hash(p.content),
-        after: data.items.filter(i => i.role === 'user').at(-1)?.orderSeq || 0, done: false, arrived: false, sent: false, at: Date.now() };
+        after: data.items.filter(i => i.role === 'user').at(-1)?.orderSeq || 0, done: false, arrived: false, sent: true, at: Date.now() };
       await this.host.save(this.journalKey, journal);
       let result;
       try {
-        await this.host.save(this.journalKey, { ...journal, sent: true, at: Date.now() });
         result = await this.host.send(this.binding.id, p.content);
       } catch (err) {
         // 发送结果未知：保留 journal，重试同一消息时先观察是否已到达桌面。
-        await this.host.save(this.journalKey, journal);
         throw new Error('桌面未确认发送（' + err.message + '）。稍后重试同一条消息会先核对是否已到达');
       }
       if (result?.error === 'conversation_not_found') {

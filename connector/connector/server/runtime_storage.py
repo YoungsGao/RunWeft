@@ -1,10 +1,11 @@
 """Connector-owned instance storage, with one-time full legacy copies."""
 from __future__ import annotations
 
-import shutil
 import os
+import shutil
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from connector.core.json_kv import JsonKeyValueStore
@@ -55,7 +56,15 @@ class RuntimeStorageManager:
                             # Windows fsync requires a writable file descriptor.
                             with file.open("r+b") as stream:
                                 os.fsync(stream.fileno())
-                        temporary.rename(target)
+                        # A Windows scanner can briefly hold the freshly written directory open.
+                        for attempt in range(5):
+                            try:
+                                temporary.rename(target)
+                                break
+                            except PermissionError as exc:
+                                if getattr(exc, "winerror", None) not in {5, 32, 33} or attempt == 4:
+                                    raise
+                                time.sleep(0.05 * 2**attempt)
                     finally:
                         if temporary.exists():
                             shutil.rmtree(temporary)

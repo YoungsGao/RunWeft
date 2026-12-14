@@ -15,6 +15,8 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
+from .history_index import indexed_turn_offset
+
 # Settings records sit within a few KiB of the end in practice; the bound keeps
 # a pathological rollout from turning a state read into a full file scan.
 MAX_SCAN_BYTES = 1024 * 1024
@@ -45,6 +47,14 @@ def rollout_permission_settings(
     An empty result means unknown; callers must not substitute a default.
     """
 
+    return {k: v for k, v in rollout_settings(path, max_bytes=max_bytes).items()
+            if k not in {"model", "reasoningEffort"}}
+
+
+def rollout_settings(
+    path: str | os.PathLike[str] | None, *, max_bytes: int = MAX_SCAN_BYTES,
+    thread_id: str | None = None, turn_id: str | None = None,
+) -> dict[str, Any]:
     if not path:
         return {}
     try:
@@ -55,23 +65,41 @@ def rollout_permission_settings(
                 record = json.loads(line)
             except ValueError:
                 continue  # a line Codex is still appending
-            settings = _permission_settings(record)
+            settings = _settings(record, turn_id)
             if settings is not None:
                 return settings
-    except OSError:
+        # A single long answer can push turn_context far outside the tail.
+        # Seek to the indexed turn and verify its identity before trusting it.
+        if thread_id and turn_id:
+            offset = indexed_turn_offset({"id": thread_id, "path": str(path)}, turn_id)
+            if offset is not None:
+                with Path(path).open("rb") as file:
+                    file.seek(offset)
+                    for line in file.read(max_bytes).splitlines():
+                        if b'"turn_context"' not in line:
+                            continue
+                        record = json.loads(line)
+                        if isinstance(record, dict) and record.get("type") == "turn_context":
+                            payload = record.get("payload")
+                            if isinstance(payload, dict) and payload.get("turn_id") == turn_id:
+                                return _settings(record, turn_id) or {}
+                            break
+    except (OSError, ValueError, OverflowError):
         return {}
     return {}
 
 
-def _permission_settings(record: Any) -> dict[str, Any] | None:
+def _settings(record: Any, turn_id: str | None) -> dict[str, Any] | None:
     if not isinstance(record, Mapping):
         return None
     payload = record.get("payload")
     if not isinstance(payload, Mapping):
         return None
     if record.get("type") == "turn_context":
+        if turn_id and payload.get("turn_id") and payload["turn_id"] != turn_id:
+            return None
         source: Mapping[str, Any] = payload
-        sandbox = _policy_sandbox(payload.get("sandbox_policy"))
+        sandbox = _policy_sandbox(payload.get("sandbox_policy")) or _profile_sandbox(payload)
     elif record.get("type") == "event_msg" and payload.get("type") == "thread_settings_applied":
         settings = payload.get("thread_settings")
         if not isinstance(settings, Mapping):
@@ -85,6 +113,12 @@ def _permission_settings(record: Any) -> dict[str, Any] | None:
         value = source.get(key)
         if isinstance(value, str) and value:
             result[name] = value
+    model = source.get("model")
+    if isinstance(model, str) and model:
+        result["model"] = model
+        effort = source.get("effort") or source.get("reasoning_effort")
+        if isinstance(effort, str) and effort:
+            result["reasoningEffort"] = effort
     if sandbox is not None:
         result["sandbox"] = sandbox
     return result or None

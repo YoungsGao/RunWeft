@@ -72,6 +72,8 @@ class CodexTurnActions:
         attachments: tuple[RuntimeAttachment, ...] = (),
         client_message_id: str | None = None,
         cwd: str | None = None,
+        *,
+        use_cached_selections: bool = True,
     ) -> RuntimeOperationResult:
         _ = cwd
         if self.client is None or external_session_id is None:
@@ -89,7 +91,7 @@ class CodexTurnActions:
         if entered and not content.strip() and not attachments:
             return RuntimeOperationResult(ok=True, result={"externalSessionId": external_session_id, "created": True, "messageAccepted": False})
         effective_selections = dict(selections or {})
-        if not effective_selections:
+        if use_cached_selections and not effective_selections:
             cached = self.session_states.get(session_id)
             effective_selections = dict(cached.selections if cached is not None else {})
         try:
@@ -310,6 +312,8 @@ class CodexTurnActions:
             soft_reason = soft_codex_unavailable_reason(str(exc))
             if soft_reason is None:
                 raise
+            if self.active_turn_ids.get(session_id) != turn_id:
+                return RuntimeOperationResult(False, "turn_changed", "回合已变化，请刷新后再操作。")
             self.active_turn_ids.pop(session_id, None)
             await self._set_session_state(
                 session_id=session_id,
@@ -327,12 +331,13 @@ class CodexTurnActions:
                 message="Codex turn was unavailable to steer",
                 result={"steered": False, "turnId": turn_id},
             )
-        await self._set_session_state(
-            session_id=session_id,
-            external_session_id=external_session_id,
-            status="running",
-            metadata={"source": "codex.turn/steer", "turn_id": turn_id},
-        )
+        if self.active_turn_ids.get(session_id) == turn_id:
+            await self._set_session_state(
+                session_id=session_id,
+                external_session_id=external_session_id,
+                status="running",
+                metadata={"source": "codex.turn/steer", "turn_id": turn_id},
+            )
         return RuntimeOperationResult(
             ok=True,
             result={
@@ -369,49 +374,36 @@ class CodexTurnActions:
         if self.client is None or external_session_id is None:
             raise RuntimeUnsupportedError("interrupt_session")
         await self.ensure_started()
+        if self.active_turn_ids.get(session_id) != turn_id:
+            return RuntimeOperationResult(False, "turn_changed", "回合已变化，请刷新后再操作。")
+        soft_reason = None
         try:
             await self.client.interrupt_turn(
-                CodexInterruptTurnRequest(
-                    thread_id=external_session_id,
-                    turn_id=turn_id,
-                )
+                CodexInterruptTurnRequest(thread_id=external_session_id, turn_id=turn_id)
             )
         except (RuntimeError, RuntimeInvalidRequestError) as exc:
             soft_reason = soft_codex_unavailable_reason(str(exc))
             if soft_reason is None:
                 raise
+
+        # Completion and the next turn can both arrive before the RPC response.
+        # A late acknowledgement belongs only to the turn we addressed.
+        if self.active_turn_ids.get(session_id) == turn_id:
             self.active_turn_ids.pop(session_id, None)
             await self.close_blocking_notices_for_interrupted_session(session_id)
-            await self._set_session_state(
-                session_id=session_id,
-                external_session_id=external_session_id,
-                status="idle",
-                metadata={
-                    "source": "codex.session/interrupt.already-stopped",
-                    "reason": soft_reason,
-                },
-            )
-            return RuntimeOperationResult(
-                ok=True,
-                result={
-                    "interrupted": False,
-                    "alreadyStopped": True,
-                },
-            )
-        self.active_turn_ids.pop(session_id, None)
-        await self.close_blocking_notices_for_interrupted_session(session_id)
-        await self._set_session_state(
-            session_id=session_id,
-            external_session_id=external_session_id,
-            status="idle",
-            metadata={"source": "codex.session/interrupt"},
-        )
+            if session_id not in self.active_turn_ids:
+                await self._set_session_state(
+                    session_id=session_id,
+                    external_session_id=external_session_id,
+                    status="idle",
+                    metadata=(
+                        {"source": "codex.session/interrupt.already-stopped", "reason": soft_reason}
+                        if soft_reason else {"source": "codex.session/interrupt"}
+                    ),
+                )
         return RuntimeOperationResult(
             ok=True,
-            result={
-                "interrupted": True,
-                "alreadyStopped": False,
-            },
+            result={"interrupted": not soft_reason, "alreadyStopped": bool(soft_reason)},
         )
 
     async def close_blocking_notices_for_interrupted_session(

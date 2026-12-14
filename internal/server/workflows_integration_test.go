@@ -74,6 +74,66 @@ func waitWorkflow(t *testing.T, fn func() bool) {
 	t.Fatal("condition did not become true")
 }
 
+func TestMySQLTakeoverUpdatesQueueCapabilityOnOpenSession(t *testing.T) {
+	a := newTestApp(t, true)
+	owner := a.signup(t, "takeover-owner@example.org").AccessToken
+	dev := a.enroll(t, owner)
+	const id = "ss-takeover-queue"
+	a.ingest(t, dev, inputNotice("session.meta.upsert", sessionInput(id, "codex", "codex", "/workspace")))
+	startWorkflowConnector(t, a, dev, func(req connectorRequest) any {
+		switch req.Method {
+		case "session.state":
+			return map[string]any{"state": map[string]any{"status": "running"}}
+		case "session.capabilities":
+			return workflowCapabilities("session.send_message")
+		default:
+			return map[string]any{}
+		}
+	})
+	base := "/sessions/" + id
+	a.json("GET", base+"/snapshot", owner, nil).expect(t, 200, nil)
+	ticket := a.issueTicket(t, owner, map[string]any{"sessionId": id})
+	stream, _, err := a.dial(base+"/ws", ticket, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	if err := stream.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	readQueueCapability := func(allowed bool) {
+		t.Helper()
+		for {
+			var event eventEnvelope
+			if err := stream.ReadJSON(&event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Type != "runtime.capability.updated" {
+				continue
+			}
+			set := objectValue(event.Payload["capabilitySet"])
+			for _, entry := range set["capabilities"].([]any) {
+				capability := objectValue(entry)
+				if capability["capabilityId"] == "session.queue" {
+					if capability["allowed"] != allowed || capability["available"] != true {
+						t.Fatalf("queue capability: %+v", capability)
+					}
+					return
+				}
+			}
+			t.Fatal("session.queue missing from update")
+		}
+	}
+	a.json("POST", base+"/takeover", owner, nil).expect(t, 200, nil)
+	readQueueCapability(true)
+	message := map[string]any{"content": "send after the active turn", "clientMessageId": "after-takeover", "queue": "auto"}
+	if res := a.json("POST", base+"/runtime/messages", owner, message); res.status != 200 || !bytes.Contains(res.body, []byte(`"delivery":"queued"`)) {
+		t.Fatalf("message was not queued: %d %s", res.status, res.body)
+	}
+	a.json("DELETE", base+"/takeover", owner, nil).expect(t, 200, nil)
+	readQueueCapability(false)
+}
+
 func TestMySQLQueueAndUnknownDelivery(t *testing.T) {
 	a := newTestApp(t, true)
 	owner := a.signup(t, "queue-owner@example.org").AccessToken

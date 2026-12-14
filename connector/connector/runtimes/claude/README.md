@@ -111,6 +111,6 @@ uv run pytest tests/test_runtime_protocol.py \
 
 - 先让协议边界正确，再补 SDK 细节。
 - 先返回真实 unsupported，也不要写假 capability。
-- 不要复制 `_reference/claude` 到 active code；只能把它当行为参考。
+- 旧版适配器保留在 Git 历史中，迁移时应复用现有运行时协议和测试。
 - 新增共享逻辑前先看 Codex 是否已有同类 pattern。
 - 代码保持 headless 可运行，不依赖 GUI、前台窗口或交互式终端。

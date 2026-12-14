@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from platform_paths import assert_private_mode
 
 from connector.runtime_protocol import (
     RuntimeAttachment,
@@ -2096,7 +2097,7 @@ async def _test_claude_runtime_applies_model_gateway_to_sdk_options() -> None:
             "ANTHROPIC_API_KEY": "",
         }
     }
-    assert client.settings_mode == 0o600
+    assert_private_mode(client.settings_mode)
     assert client.settings_path is not None
     assert client.settings_path.exists() is False
 

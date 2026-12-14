@@ -73,7 +73,7 @@ func (s *Server) dispatchQueue(ctx context.Context, id string) {
 	}
 	if items[0].Status == "sending" {
 		if items[0].UpdatedAt.Before(clock().Add(-120 * time.Second)) {
-			s.finishQueuedMessage(ctx, row, items[0], s.sentInTimeline(db, id, items[0].ClientID), "queue_dispatch_unknown")
+			s.finishQueuedMessage(ctx, row, items[0], (deliveryConfirmed(db, id, items[0].ClientID) || s.sentInTimeline(db, id, items[0].ClientID)), "queue_dispatch_unknown")
 		}
 		return
 	}
@@ -172,11 +172,10 @@ func (s *Server) dispatchQueue(ctx context.Context, id string) {
 	head.Status, head.UpdatedAt = "sending", claimedAt
 	s.publishQueue(ctx, row)
 	result, rpcErr := s.sessionRPC(ctx, row, peer, "session.send_message", params)
-	if rpcErr == nil && result["ok"] != false {
-		result["delivery"], result["clientMessageId"] = "sent", input.ClientID
+	httpStatus, body := messageResult(row.RuntimeType, input.ClientID, result, rpcErr)
+	if err := s.finishTurn(ctx, row, input.ClientID, receipt, httpStatus, body); err != nil {
+		httpStatus = 503
 	}
-	httpStatus, body := runResult(result, rpcErr)
-	s.finishTurn(ctx, row, input.ClientID, receipt, httpStatus, body, rpcErr)
 	errorCode := "queue_dispatch_failed"
 	if httpStatus == 503 {
 		errorCode = "queue_dispatch_unknown"
@@ -199,6 +198,9 @@ func (s *Server) finishQueuedMessage(parent context.Context, row session, msg qu
 		for i, m := range items {
 			if m.ID != msg.ID || m.Status != msg.Status || !m.UpdatedAt.Equal(msg.UpdatedAt) {
 				continue
+			}
+			if !success && code == "queue_dispatch_unknown" && deliveryConfirmed(tx, row.ID, m.ClientID) {
+				success = true
 			}
 			if success {
 				if err := tx.Delete(&m).Error; err != nil {

@@ -46,7 +46,12 @@ async def dispatch_session_create(
         parsed.client_message_id,
         **({"runtime_options": parsed.runtime_options} if parsed.runtime_options else {}),
     )
-    return operation_result_payload(result)
+    payload = operation_result_payload(result)
+    if parsed.session_id.startswith("sess_team_") and runtime.identity.runtime == "codex" and result.ok:
+        turn_id = result.result.get("turnId")
+        if isinstance(turn_id, str) and turn_id:
+            payload["turnId"] = turn_id
+    return payload
 
 
 async def dispatch_session_selections_update(
@@ -76,7 +81,24 @@ async def dispatch_session_send_message(
         parsed.client_message_id,
         cwd=parsed.cwd,
     )
-    return operation_result_payload(result)
+    payload = operation_result_payload(result)
+    turn_id = result.result.get("turnId")
+    if (
+        params.get("runtime") == "codex"
+        and result.ok
+        and parsed.client_message_id
+        and isinstance(turn_id, str)
+        and not payload.get("nativeQueueId")
+    ):
+        payload["turnId"] = turn_id
+    return payload
+
+
+def _turn_guard(params: dict[str, Any]) -> dict[str, Any]:
+    value = params.get("expectedTurnId")
+    if params.get("runtime") == "codex" and isinstance(value, str) and value:
+        return {"expected_turn_id": value}
+    return {}
 
 
 async def dispatch_session_steer(
@@ -90,6 +112,7 @@ async def dispatch_session_steer(
         parsed.content,
         parsed.attachments,
         parsed.client_message_id,
+        **_turn_guard(params),
     )
     return operation_result_payload(result)
 
@@ -102,6 +125,7 @@ async def dispatch_session_interrupt(
     result = await runtime.interrupt_session(
         session_id=parsed.session_id,
         reason=parsed.reason,
+        **_turn_guard(params),
     )
     return operation_result_payload(result)
 

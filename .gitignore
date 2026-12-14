@@ -11,3 +11,4 @@ coverage/
 /backups/
 /compose.phone.yaml
 __pycache__/
+.hypothesis/

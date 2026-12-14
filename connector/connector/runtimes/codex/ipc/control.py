@@ -381,12 +381,13 @@ class CodexIpcTurnController:
                 keep_status=True,
             )
         result = response.result if isinstance(response.result, Mapping) else {}
-        await self.session_states.update(
-            session_id=session_id,
-            external_session_id=thread.thread_id,
-            status="stopping",
-            metadata={"attachment": "ipc", "source": f"{IPC_SOURCE}.turn/interrupt", "turn_id": turn_id},
-        )
+        if (self.active_turn_ids.get(session_id) or active_turn_id(thread.state or {})) == turn_id:
+            await self.session_states.update(
+                session_id=session_id,
+                external_session_id=thread.thread_id,
+                status="stopping",
+                metadata={"attachment": "ipc", "source": f"{IPC_SOURCE}.turn/interrupt", "turn_id": turn_id},
+            )
         return RuntimeOperationResult(
             ok=True,
             result={

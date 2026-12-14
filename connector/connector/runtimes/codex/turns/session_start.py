@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
+from connector.logging import logger
 from connector.runtime_protocol import (
     RuntimeAttachment,
     RuntimeInvalidRequestError,
@@ -16,6 +17,7 @@ from connector.runtime_protocol.host import RuntimeHostClient
 from connector.runtimes.codex.domain.selections import (
     model_settings_from_selection,
     permission_settings_from_selection,
+    selections_from_thread_state,
 )
 from connector.runtimes.codex.sdk.runtime_client import (
     CodexRuntimeClient,
@@ -119,10 +121,22 @@ class CodexSessionStartController:
             cwd=cwd,
             metadata={"source": "codex.thread/start"},
         )
+        observed = {}
+        if result.settings and not {"model", "permission"}.issubset(effective_selections):
+            # A missing override means Codex chose the setting. Show what it
+            # reported without submitting inferred permissions on the first turn.
+            try:
+                observed = await selections_from_thread_state(
+                    dict(result.settings),
+                    lambda: self.list_model_catalog(None, 200),
+                    lambda: self.list_permission_catalog(None, 100),
+                )
+            except Exception:  # The thread exists even when discovery temporarily fails.
+                logger.warning("Codex thread settings could not be matched to its catalog")
         await self.session_state_idle_after_thread_start(
             session_id=session_id,
             external_session_id=thread_id,
-            selections=effective_selections,
+            selections={**observed, **effective_selections},
         )
         goal_result = await self.host.prepare_goal_creation(
             session_id, thread_id, content, attachments, client_message_id or session_id
@@ -133,6 +147,8 @@ class CodexSessionStartController:
             session_id=session_id,
             external_session_id=thread_id,
             content=content,
+            selections=effective_selections,
+            use_cached_selections=False,
             attachments=attachments,
             client_message_id=client_message_id,
         )

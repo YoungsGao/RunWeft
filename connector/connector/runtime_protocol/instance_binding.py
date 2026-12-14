@@ -679,6 +679,15 @@ class RuntimeInstance(AgentRuntime):
     def supports_complete_session_inventory(self) -> bool:
         return self.native_runtime.supports_complete_session_inventory()
 
+    async def list_changed_session_history(self) -> tuple[SessionMeta, ...]:
+        return tuple(
+            session_meta_for_instance(session, self.instance)
+            for session in await self.native_runtime.list_changed_session_history()
+        )
+
+    def supports_session_history_polling(self) -> bool:
+        return self.native_runtime.supports_session_history_polling()
+
     async def get_session_snapshot(
         self,
         session_id: str,
@@ -817,6 +826,7 @@ class RuntimeInstance(AgentRuntime):
         content: str,
         attachments: tuple[RuntimeAttachment, ...] = (),
         client_message_id: str | None = None,
+        *, expected_turn_id: str | None = None,
     ) -> RuntimeOperationResult:
         return await self.native_runtime.steer_turn(
             session_id=session_id,
@@ -824,14 +834,18 @@ class RuntimeInstance(AgentRuntime):
             content=content,
             attachments=attachments,
             client_message_id=client_message_id,
+            **({"expected_turn_id": expected_turn_id} if expected_turn_id else {}),
         )
 
     async def interrupt_session(
         self,
         session_id: str,
         reason: str | None = None,
+        *, expected_turn_id: str | None = None,
     ) -> RuntimeOperationResult:
-        return await self.native_runtime.interrupt_session(session_id, reason)
+        return await self.native_runtime.interrupt_session(
+            session_id, reason, **({"expected_turn_id": expected_turn_id} if expected_turn_id else {}),
+        )
 
     async def update_session_selections(
         self,

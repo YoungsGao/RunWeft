@@ -142,6 +142,16 @@ class AgentRuntime(ABC):
             is not AgentRuntime.list_complete_session_inventory
         )
 
+    async def list_changed_session_history(self) -> tuple[SessionMeta, ...]:
+        """Check known sessions for local history changes between inventory scans."""
+        return ()
+
+    def supports_session_history_polling(self) -> bool:
+        return (
+            type(self).list_changed_session_history
+            is not AgentRuntime.list_changed_session_history
+        )
+
     async def get_session_snapshot(
         self,
         session_id: str,

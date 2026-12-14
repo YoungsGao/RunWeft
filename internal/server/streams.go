@@ -145,7 +145,7 @@ func (h *streamHub) notify(topic string, reset int64, event *eventEnvelope) {
 
 func (h *streamHub) remoteSignal(raw []byte) {
 	var data streamSignal
-	if json.Unmarshal(raw, &data) == nil && (strings.HasPrefix(data.Topic, "session:") || strings.HasPrefix(data.Topic, "dashboard:")) {
+	if json.Unmarshal(raw, &data) == nil && (strings.HasPrefix(data.Topic, "session:") || strings.HasPrefix(data.Topic, "team:") || strings.HasPrefix(data.Topic, "dashboard:")) {
 		h.notifyLocal(data.Topic, data.Reset, data.Event, len(raw), data.Refetch)
 	}
 }
@@ -210,7 +210,13 @@ func (h *streamHub) subscribedSessions() []string {
 	return ids
 }
 
+// Tool waiters need turn and state boundaries, not every token in the timeline.
+func (h *streamHub) wakeWaiters(id string) {
+	h.notifyLocal("wait:"+id, 0, nil, 0, false)
+}
+
 func (h *streamHub) sessionChanged(row session) {
+	h.wakeWaiters(row.ID)
 	h.signal("session:" + row.ID)
 	h.signal("dashboard:" + row.UserID)
 }
@@ -228,6 +234,7 @@ func (h *streamHub) liveChanged(row session, kind string, payload gin.H) {
 	event := sessionEvent(row.ID, row.Sequence, kind, payload)
 	h.notify("session:"+row.ID, 0, &event)
 	if kind == "runtime.state.updated" {
+		h.wakeWaiters(row.ID)
 		h.signal("dashboard:" + row.UserID)
 	}
 }
@@ -394,6 +401,10 @@ func (s *Server) recoverSession(ctx context.Context, owner, id string, after int
 }
 
 func (s *Server) sessionEvents(c *gin.Context) {
+	if strings.Contains(c.GetHeader("Accept"), "text/event-stream") {
+		s.sessionSSE(c)
+		return
+	}
 	after, err := parseEventCursor(c.DefaultQuery("after", "seq:0"))
 	if err != nil {
 		fail(c, 422, err.Error())

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#143831">
-  <meta name="description" content="用手机或浏览器继续工作电脑上的编程 Agent 会话。了解 RunWeft 的 Go 服务、Python Connector、桌面接管、断线恢复与验证记录。">
+  <meta name="description" content="用手机或浏览器继续工作电脑上的编程 Agent 会话。在多台设备上编排 Agent，分配角色、模型和项目，汇总执行结果。">
   <meta property="og:title" content="续栈 RunWeft · 在手机上继续工作电脑的 Agent 会话">
   <meta property="og:description" content="跟随一次消息派发，了解设备配对、运行时适配、Timeline 补读和桌面续聊。">
   <title>续栈 RunWeft · 远程 Agent 会话</title>
@@ -33,7 +33,7 @@
       <div class="pitch">
         <p class="kind">续栈 RunWeft / 自托管 Agent 会话服务</p>
         <h1 id="title">离开工位，<br>接着聊。</h1>
-        <p class="lead">在手机或浏览器上打开工作电脑里的编程会话。Agent 继续用原来的目录和工具，你可以跟进输出、回复审批，或发出下一条指令。</p>
+        <p class="lead">用手机或浏览器继续工作电脑上的编程会话。也可以把任务分给多台设备上的 Agent，跟进每个角色的进度，最后汇总结果。</p>
         <div class="actions"><a class="button" href="https://github.com/YoungsGao/RunWeft/blob/main/docs/deployment/release.md">部署 RunWeft ↗</a><a href="#demo">任务回放 ↓</a></div>
       </div>
       <figure class="map" aria-labelledby="map-title">
@@ -70,6 +70,19 @@
       </dl>
     </div></section>
 
+    <section id="teams" class="section wrap split" aria-labelledby="teams-title">
+      <header><p class="kind">源码版 / 多智能体编排</p><h2 id="teams-title">两个角色并行审查，<br>一个角色汇总</h2>
+        <p>在新版工作台选择「新会话 → 多智能体编排」。给每个角色指定设备、项目、Agent、模型和职责，保存方案后可以反复使用。</p>
+        <a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/team-orchestration.md">查看编排与 MCP 授权指南 ↗</a>
+      </header>
+      <dl class="adapters">
+        <dt>独立分析</dt><dd>让架构分析师检查模块耦合，性能分析师找出慢路径。并行上限设为 2，两个角色分别在自己的会话里执行。</dd>
+        <dt>依赖汇总</dt><dd>让技术负责人依赖前两个角色。两份最终回复到齐后，再由它按影响和成本排序。跨设备执行前请确认回复可以发给下游设备。</dd>
+        <dt>后台运行</dt><dd>关掉页面后，服务端继续调度。重新打开「运行」查看进度、处理审批或停止团队。实际中断能力取决于每个回合的控制权。</dd>
+        <dt>按需授权</dt><dd>外部 MCP 客户端可以只读取指定设备。任务执行、审批和工作区需另行授权。撤销令牌后，已启动的任务仍需单独停止。</dd>
+      </dl>
+    </section>
+
     <section id="decisions" class="section wrap split" aria-labelledby="decision-title">
       <header><h2 id="decision-title">设计取舍与异常处理</h2><p>模型在工作电脑上运行。服务器保存可恢复的历史，工作电脑保有原生上下文和工具权限。</p></header>
       <div class="decisions">
@@ -102,7 +115,7 @@
       </ul></aside>
     </section>
   </main>
-  <footer class="wrap"><b>续栈 RunWeft</b><p>手机与 Web 客户端沿用 Agents Anywhere。项目包含自托管服务、派生 Connector 与 CodeBuddy 桌面扩展。</p>
+  <footer class="wrap"><b>续栈 RunWeft</b><p>RunWeft 提供自托管服务、Connector、定制 Web 和桌面工作台以及 CodeBuddy 扩展。</p>
     <div class="links"><a href="./docs/prd/">需求与技术方案</a><a href="https://github.com/YoungsGao/RunWeft/releases/latest">下载安装包</a><a href="https://github.com/YoungsGao/RunWeft/blob/main/NOTICE">上游来源与许可</a></div></footer>
 </body>
 </html>

@@ -17,7 +17,6 @@ connector/
   server/            Backend auth, ingest, RPC channel, request dispatch, host mapping
   core/              Connector config, runtime owner, runtime config storage
   local/             Local filesystem, shell, and terminal backends
-  _reference/        Old adapter implementations retained only as migration references
   cli.py             anywhere-cli CLI
   control.py         Connector controller shared by the CLI and the local control service
 tests/          Connector tests
@@ -130,7 +129,7 @@ Direct CLI startup reports the conflict and exits with code `2`.
 
 Desktop remains the only installation-metadata writer; the plugin only reads it.
 Neither host appends shared IDs or checks startup PIDs. See the
-[local machine v2 contract](../contracts/local-machine/2.0/README.md) for fields,
+[local machine v2 contract](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/contracts/local-machine/2.0/README.md) for fields,
 atomic file transactions and legacy migration.
 
 ## Runtime Discovery
@@ -152,7 +151,7 @@ locked by the desktop app but no window shows it, the connector opens
 own app-server. Both IPC following (`ipcEnabled`) and the deep-link handoff
 (`ipcDeeplinkHandoff`) are switches in the Codex runtime config; the IPC
 router is scanned once at start and afterwards only on window activity. See
-[Codex IPC takeover](../docs/codex-ipc-takeover.md). If Claude Code is not on
+[Codex IPC takeover](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/docs/codex-ipc-takeover.md). If Claude Code is not on
 `PATH`, set:
 
 ```bash
@@ -160,7 +159,7 @@ CLAUDE_BIN=/path/to/claude
 ```
 
 DSH requires the bridge integration described in
-[DSH Bridge Next](../dsh-bridge-next/README.md). Legacy ACP adapters are not part
+[DSH Bridge Next](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/dsh-bridge-next/README.md). Legacy ACP adapters are not part
 of the default provider registry.
 
 Connected sessions expose native slash commands through a live runtime catalog.
@@ -218,6 +217,6 @@ Pi 通过通用 ACP 适配启动第三方 `@openma/pi-acp` 发布包，并优先
 
 创建 Pi 实例时默认优先复用本机 Pi 1.4.0 npm 安装的模型、认证和配置，可指定 CLI 路径、配置目录及额外历史目录。未安装或不兼容时明确报错，用户可选择需要模型网关的受管环境；已有受管配置保持隔离。四端可只读浏览原生历史，退出对应 CLI 会话后使用「继续任务」恢复同一原生会话；AA 接手后暂不展示状态卡片及其中的结束执行按钮，恢复与释放能力仍保留，执行实例实际释放后可切回 `pi`。不支持两个独立实例同时写入同一历史。
 
-配置、消息接纳、附件、恢复和其他 ACP 代码的边界见 [ACP Runtime 与 Pi 当前实现](../docs/runtime-protocol/acp-runtime-implementation.md)。
+配置、消息接纳、附件、恢复和其他 ACP 代码的边界见 [ACP Runtime 与 Pi 当前实现](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/docs/runtime-protocol/acp-runtime-implementation.md)。
 
-Hermes、Command Code、OpenCode、Google Antigravity、MiniMax Code、CodeBuddy Code 和 MiMo Code 使用本机官方 ACP 入口，安装和配置步骤见[使用已安装的 ACP Agent](../docs/getting-started.md#使用已安装的-acp-agent)。
+Hermes、Command Code、OpenCode、Google Antigravity、MiniMax Code、CodeBuddy Code 和 MiMo Code 使用本机官方 ACP 入口，安装和配置步骤见[使用已安装的 ACP Agent](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/docs/getting-started.md#使用已安装的-acp-agent)。

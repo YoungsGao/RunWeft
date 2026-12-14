@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from contextlib import closing
 from dataclasses import asdict
 from unittest.mock import AsyncMock
 
@@ -27,7 +28,7 @@ class NativeHistory(FakeCodexClient):
         self.path.write_text(json.dumps({"type": "session_meta", "payload": {
             "id": "thread_1", "history_mode": "paginated"}}) + "\n")
         self.db_path = root / "thread_history_1.sqlite"
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.executescript("""
                 CREATE TABLE thread_history_projection_state (thread_id TEXT, next_rollout_byte_offset INTEGER);
                 CREATE TABLE thread_turns (thread_id TEXT, turn_id TEXT, rollout_ordinal INTEGER, status TEXT,
@@ -49,7 +50,7 @@ class NativeHistory(FakeCodexClient):
     def persist(self):
         with self.path.open("a") as stream:
             stream.write(json.dumps({"type": "event_msg", "payload": {"type": "test_projection_update"}}) + "\n")
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("DELETE FROM thread_turns")
             db.execute("DELETE FROM thread_items")
             db.execute("DELETE FROM thread_history_projection_state")
@@ -83,6 +84,45 @@ def boot(path, client):
 async def prepare(runtime):
     session = (await runtime.list_sessions())[0]
     return await runtime.prepare_session_timeline_sync(session.session_id, "thread_1")
+
+
+def test_history_poll_reads_changed_rollout_without_listing_threads(tmp_path):
+    async def run():
+        client = NativeHistory(tmp_path / "native", count=1)
+        runtime, _host, _store = boot(tmp_path / "checkpoint.json", client)
+        initial = await prepare(runtime)
+        await initial.commit()
+        assert await runtime.list_changed_session_history() == ()
+        client.requests.clear()
+
+        # Windows can preserve the rollout modification time while Codex is writing.
+        stat = client.path.stat()
+        client.turns.append(client.turn(1))
+        client.turns[-1]["status"] = "inProgress"
+        client.persist()
+        os.utime(client.path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+        (changed,) = await runtime.list_changed_session_history()
+        assert changed.external_session_id == "thread_1"
+        assert changed.metadata["sync"]["requires_timeline_sync"] is True
+        delta = await runtime.prepare_session_timeline_sync(
+            changed.session_id, changed.external_session_id,
+        )
+        assert delta.snapshot is not None
+        assert len(delta.snapshot.items) == 1
+        assert not any(method == "thread/list" for method, _ in client.requests)
+        await delta.commit()
+        assert await runtime.list_changed_session_history() == ()
+
+        client.turns[-1]["status"] = "completed"
+        client.persist()
+        (settled,) = await runtime.list_changed_session_history()
+        assert settled.metadata["sync"]["requires_timeline_sync"] is True
+        assert (await runtime.get_session_state(
+            settled.session_id, settled.external_session_id,
+        )).status == "idle"
+
+    asyncio.run(run())
 
 
 def test_restart_reads_zero_history_and_append_reads_one_page_with_retry(tmp_path):
@@ -231,7 +271,7 @@ def test_unknown_or_stale_native_index_falls_back_to_full_rpc(tmp_path, problem)
     async def run():
         client = NativeHistory(tmp_path / "native", count=5)
         if problem == "schema":
-            with sqlite3.connect(client.db_path) as db:
+            with closing(sqlite3.connect(client.db_path)) as db, db:
                 db.execute("DROP TABLE thread_items")
         elif problem == "lag":
             with client.path.open("a") as stream:

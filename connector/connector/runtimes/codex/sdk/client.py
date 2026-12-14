@@ -17,6 +17,7 @@ from openai_codex.generated.v2_all import (
     AskForApprovalValue,
     DangerFullAccessSandboxPolicy,
     LocalImageUserInput,
+    ModelListResponse,
     ReadOnlySandboxPolicy,
     ReasoningEffort,
     SandboxMode,
@@ -136,6 +137,10 @@ class CodexPlanningResumeResponse(BaseModel):
     model: str
     reasoning_effort: str | None = Field(default=None, alias="reasoningEffort")
     collaboration_mode: dict | None = Field(default=None, alias="collaborationMode")
+
+
+class NativeQueueResponse(BaseModel):
+    queuedSubmission: dict[str, Any]
 
 
 class CodexSettingsUpdateResponse(BaseModel):
@@ -418,10 +423,23 @@ class CodexSdkClient:
                 raise RuntimeInvalidRequestError(
                     "Codex SDK client does not expose models()"
                 )
-            return await models(include_hidden=False)
+            page = model_list_result(await models(include_hidden=False))
+            items = list(page.models)
+            seen: set[str] = set()
+            while page.next_cursor:
+                cursor = page.next_cursor
+                if cursor in seen or len(seen) >= 100:
+                    raise RuntimeError("Invalid Codex model/list pagination")
+                seen.add(cursor)
+                # The SDK convenience method only accepts include_hidden.
+                page = model_list_result(await client._client.request(
+                    "model/list", {"cursor": cursor, "includeHidden": False},
+                    response_model=ModelListResponse,
+                ))
+                items.extend(page.models)
+            return CodexModelListResult(models=tuple(items))
 
-        result = await self.call_read_with_recovery("model/list", read_models)
-        return model_list_result(result)
+        return await self.call_read_with_recovery("model/list", read_models)
 
     async def list_threads(
         self,
@@ -562,9 +580,16 @@ class CodexSdkClient:
                 self._remember_thread(thread)
             if thread_id is not None:
                 self._loaded_thread_ids.add(thread_id)
+            settings = None
+            if hasattr(started, "model_dump"):
+                settings = started.model_dump(
+                    mode="json", by_alias=True, exclude_none=True,
+                    include={"model", "reasoning_effort", "approval_policy", "approvals_reviewer", "sandbox"},
+                )
             return CodexThreadResult(
                 thread_id=thread_id,
                 payload={"id": thread_id} if thread_id is not None else {},
+                settings=settings,
             )
         if self._model_gateway is not None:
             raise RuntimeInvalidRequestError(
@@ -678,6 +703,23 @@ class CodexSdkClient:
         result = await turn.steer(request.content)
         payload = turn_action_result(result) or turn_ref(turn)
         return CodexTurnResult(turn_id=id_of(turn), payload=payload)
+
+    async def enqueue_external(self, thread_id: str, text: str, message_id: str) -> str:
+        """Append to the native queue. This operation must never take the writer lock."""
+        await ensure_codex_initialized(self._client)
+        low = codex_low_level_client(self._client)
+        if low is None:
+            raise RuntimeInvalidRequestError("Native queue unavailable")
+        result = await low.request(
+            "thread/queue/add",
+            {"threadId": thread_id, "clientUserMessageId": message_id,
+             "input": [{"type": "text", "text": text, "text_elements": []}]},
+            response_model=NativeQueueResponse,
+        )
+        entry = result.queuedSubmission
+        if entry.get("clientUserMessageId") != message_id or not entry.get("id"):
+            raise RuntimeError("Missing native submission receipt")
+        return str(entry["id"])
 
     async def interrupt_turn(
         self,
@@ -1665,6 +1707,10 @@ def codex_turn_start_payload(request: CodexStartTurnRequest) -> dict[str, Any]:
     """turn/start params with the permission profile and native Plan mode applied."""
 
     payload = codex_permission_params(codex_turn_start_params(request), request.sandbox, "sandboxPolicy")
+    # Model discovery can outpace the generated SDK enum. Preserve the
+    # advertised wire value instead of silently changing the user's effort.
+    if request.effort:
+        payload["effort"] = request.effort
     if request.collaboration_mode is not None:
         payload["collaborationMode"] = request.collaboration_mode
     return payload
@@ -1787,19 +1833,10 @@ def codex_turn_sandbox_policy(value: str | None) -> SandboxPolicy | None:
 
 
 def codex_reasoning_effort(value: str | None) -> ReasoningEffort | None:
-    if value == "none":
-        return ReasoningEffort.none
-    if value == "minimal":
-        return ReasoningEffort.minimal
-    if value == "low":
-        return ReasoningEffort.low
-    if value == "medium":
-        return ReasoningEffort.medium
-    if value == "high":
-        return ReasoningEffort.high
-    if value == "xhigh":
-        return ReasoningEffort.xhigh
-    return None
+    try:
+        return ReasoningEffort(value) if value else None
+    except ValueError:
+        return None
 
 
 def codex_async_thread(

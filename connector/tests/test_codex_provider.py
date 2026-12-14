@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from platform_paths import link_path
 
 from connector.runtime_protocol import (
     RuntimeConfig,
@@ -334,8 +335,9 @@ def test_codex_provider_uses_configured_executable_path(tmp_path: Path) -> None:
 async def _test_codex_provider_uses_configured_executable_path(
     tmp_path: Path,
 ) -> None:
-    codex_bin = tmp_path / "codex-custom"
-    codex_bin.write_text("#!/bin/sh\necho codex-cli 0.144.4\n", encoding="utf-8")
+    windows = sys.platform == "win32"
+    codex_bin = tmp_path / ("codex-custom.cmd" if windows else "codex-custom")
+    codex_bin.write_text(("@echo off" if windows else "#!/bin/sh") + "\necho codex-cli 0.144.4\n", encoding="utf-8")
     codex_bin.chmod(0o755)
     provider = CodexProvider(sdk_checker=_available_sdk)
 
@@ -492,7 +494,7 @@ def test_codex_provider_canonicalizes_home_claims(tmp_path: Path) -> None:
         real_home = tmp_path / "real-home"
         real_home.mkdir()
         symlink_home = tmp_path / "linked-home"
-        symlink_home.symlink_to(real_home, target_is_directory=True)
+        link_path(symlink_home, real_home)
         provider = CodexProvider(sdk_checker=_available_sdk)
 
         direct = await provider.validate_config(
@@ -500,8 +502,8 @@ def test_codex_provider_canonicalizes_home_claims(tmp_path: Path) -> None:
         )
         linked = await provider.validate_config({"codexHome": str(symlink_home)})
 
-        assert direct.values["codexHome"] == str(real_home.resolve())
-        assert linked.values["codexHome"] == str(real_home.resolve())
+        assert Path(direct.values["codexHome"]) == real_home.resolve()
+        assert Path(linked.values["codexHome"]) == real_home.resolve()
         assert provider.resource_claims(direct) == provider.resource_claims(linked)
         assert provider.session_source_key(direct) == provider.session_source_key(
             linked
@@ -522,7 +524,7 @@ def test_codex_provider_claims_effective_environment_home(
         config = await provider.validate_config({})
         claim = provider.resource_claims(config)[0]
 
-        assert config.values["codexHome"] == str(environment_home.resolve())
+        assert Path(config.values["codexHome"]) == environment_home.resolve()
         assert claim.key == filesystem_resource_key(environment_home)
 
     asyncio.run(run())

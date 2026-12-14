@@ -352,8 +352,17 @@ class SessionService:
         row = Preparation(key, workspace, digest, time.time() + 300)
         with self.store.transaction():
             self.store.put("preparation", key, asdict(row))
-        self._job(self._open_preparation(context, row))
+        context["startup"] = self._job(self._open_preparation(context, row))
         return self.preparation_view(key)
+
+    async def wait_startup(self, key: str, interval: float) -> None:
+        # The background task owns its durable outcome. A timed-out RPC must
+        # never cancel it. Periodically recheck approvals and recovered records.
+        task = self.contexts.get(key, {}).get("startup")
+        if task is None or task.done():
+            await asyncio.sleep(interval)
+        else:
+            await asyncio.wait({task}, timeout=interval)
 
     def _process_cwd(self, workspace: Workspace) -> str:
         return workspace.canonical_path if self.profile.launch_in_workspace else str(self.root)
@@ -567,7 +576,7 @@ class SessionService:
             self.store.put("binding_capabilities", binding.session_id, context["client"].capabilities)
             self._emit("session.meta.upsert", self.meta(binding.session_id))
             self._save_binding(binding)
-        self._job(self._begin_prompt(context, values))
+        context["startup"] = self._job(self._begin_prompt(context, values))
         return self.creation_view(operation_id)
 
     async def _begin_prompt(self, context: dict, values: dict):

@@ -99,19 +99,23 @@ const statusOf = block => ({
 }[block.status] || 'done');
 
 async function snapshot(dir, sessionId) {
-  const index = await soft(path.join(dir, 'index.json'), { messages: [], requests: [] });
-  const requests = Array.isArray(index.requests) ? index.requests : [];
-  const completed = new Set(requests.filter(r => r.state === 'complete').flatMap(r => r.messages || []));
+  const index = await soft(path.join(dir, 'index.json'), null);
+  let incomplete = !Array.isArray(index?.messages);
+  const requests = Array.isArray(index?.requests) ? index.requests.filter(r => r && typeof r === 'object') : [];
+  const completed = new Set(requests.filter(r => ['complete', 'completed'].includes(r.state)).flatMap(r => r.messages || []));
   const items = [];
   let position = 0;
-  for (const entry of index.messages || []) {
+  for (const entry of incomplete ? [] : index.messages) {
     position += 1;
-    if (!nativeId.test(entry.id || '') || !['user', 'assistant'].includes(entry.role)) continue;
+    if (!nativeId.test(entry?.id || '') || !['user', 'assistant'].includes(entry.role)) continue;
     const settled = entry.isComplete || completed.has(entry.id);
-    if (!settled && entry.role !== 'assistant') continue;
+    if (!settled && entry.role !== 'assistant') { incomplete = true; continue; }
     const file = path.join(dir, 'messages', entry.id + '.json');
     const row = await soft(file, null);
-    if (!row || row.id !== entry.id || row.role !== entry.role) continue;
+    if (!row || row.id !== entry.id || row.role !== entry.role) {
+      if (entry.role === 'user') incomplete = true;
+      continue;
+    }
     let mtime = Date.now();
     try { mtime = Math.floor((await fs.stat(file)).mtimeMs); } catch {}
     const revision = Math.max(1, mtime);
@@ -151,7 +155,7 @@ async function snapshot(dir, sessionId) {
   const conversation = (overview.conversations || []).find(row => row.id === path.basename(dir));
   const states = requests.map(r => r.state);
   const finished = ['complete', 'completed', 'failed', 'cancelled', 'canceled', 'interrupted'];
-  return { items, requests, messageCount: index.messages?.length || 0, modelId: conversation?.selectedModelId ||
+  return { items, requests, incomplete, messageCount: index?.messages?.length || 0, modelId: conversation?.selectedModelId ||
     conversation?.modelMap?.[conversation.chatMode || conversation.type],
   busy: states.some(state => !finished.includes(state)),
   waiting: states.some(state => ['waiting', 'waiting_approval', 'pending_user_input'].includes(state)) };
