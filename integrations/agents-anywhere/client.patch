@@ -1,0 +1,1462 @@
+diff --git a/desktop-workbench/renderer/messages/en.json b/desktop-workbench/renderer/messages/en.json
+index de669e86..d62cdd4d 100644
+--- a/desktop-workbench/renderer/messages/en.json
++++ b/desktop-workbench/renderer/messages/en.json
+@@ -1009,6 +1009,12 @@
+       "readOnlyPlaceholder": "Read-only - turn on Takeover to send messages",
+       "send": "Send",
+       "interrupt": "Interrupt",
++      "composerRunning": "Running",
++      "composerPending": "Starting",
++      "composerStopping": "Stopping",
++      "composerWaiting": "Waiting",
++      "interruptUnavailable": "This turn cannot be interrupted from Agents Anywhere.",
++      "interruptInCodex": "Stop this turn in the Codex window that started it.",
+       "bottom": "Bottom",
+       "noSelected": "No session selected.",
+       "signInRequired": "Sign in to view this session.",
+diff --git a/desktop-workbench/renderer/messages/zh-CN.json b/desktop-workbench/renderer/messages/zh-CN.json
+index 6a0c813c..2d1f6152 100644
+--- a/desktop-workbench/renderer/messages/zh-CN.json
++++ b/desktop-workbench/renderer/messages/zh-CN.json
+@@ -1009,6 +1009,12 @@
+       "readOnlyPlaceholder": "只读模式 - 开启接管后可发送消息",
+       "send": "发送",
+       "interrupt": "中断",
++      "composerRunning": "运行中",
++      "composerPending": "启动中",
++      "composerStopping": "正在中断",
++      "composerWaiting": "等待处理",
++      "interruptUnavailable": "当前回合无法在 Agents Anywhere 中断。",
++      "interruptInCodex": "请在原 Codex 窗口内停止。用「RunWeft 本地 Codex」启动的回合可在这里停止。",
+       "bottom": "到底部",
+       "noSelected": "未选择会话。",
+       "signInRequired": "登录后才能查看这个会话。",
+diff --git a/desktop-workbench/renderer/package.json b/desktop-workbench/renderer/package.json
+index f9b1b90c..0d6d6a35 100644
+--- a/desktop-workbench/renderer/package.json
++++ b/desktop-workbench/renderer/package.json
+@@ -77,7 +77,7 @@
+     "react-easy-crop": "^6.0.2",
+     "react-is": "^19.2.7",
+     "react-markdown": "^10.1.0",
+-    "react-resizable-panels": "^4.11.2",
++    "react-resizable-panels": "4.24.1",
+     "recharts": "^3.8.1",
+     "rehype-katex": "^7.0.1",
+     "remark-gfm": "^4.0.1",
+diff --git a/desktop-workbench/renderer/src/components/auth/auth-context.tsx b/desktop-workbench/renderer/src/components/auth/auth-context.tsx
+index b1acd98d..49fb795f 100644
+--- a/desktop-workbench/renderer/src/components/auth/auth-context.tsx
++++ b/desktop-workbench/renderer/src/components/auth/auth-context.tsx
+@@ -97,7 +97,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
+   React.useEffect(() => {
+     let cancelled = false
+     const stored = loadStoredSession()
+-    const nextScreen = hashToScreen(window.location.hash)
++    const requested = hashToScreen(window.location.hash)
++    const nextScreen = requested === "onboarding" && process.env.NEXT_PUBLIC_RUNWEFT_REMOTE_CLIENT === "1" ? "app" : requested
+ 
+     async function boot() {
+       try {
+diff --git a/desktop-workbench/renderer/src/components/session-detail.tsx b/desktop-workbench/renderer/src/components/session-detail.tsx
+index 782fb411..d284bb54 100644
+--- a/desktop-workbench/renderer/src/components/session-detail.tsx
++++ b/desktop-workbench/renderer/src/components/session-detail.tsx
+@@ -37,7 +37,7 @@ import type {
+   SessionView,
+   TimelineItem,
+ } from "@/features/dashboard/types"
+-import { useTranslations } from "next-intl"
++import { useLocale, useTranslations } from "next-intl"
+ import { InteractionCard, NotificationCard } from "@/components/session/session-approval-card"
+ import { SessionSkeleton, SessionSkeletonInline } from "@/components/session/session-skeleton"
+ import { TimelineEntry } from "@/components/session/session-timeline-entry"
+@@ -59,6 +59,8 @@ import { CAPABILITY, capabilityIsUsable, findCapability } from "@/components/ses
+ import { SessionComposer, type AttachedFile } from "@/components/session/session-composer"
+ import { commandResult, commandTransportFailure, type CommandOutcome } from "@/components/session/runtime-command-model"
+ import { useRuntimeCommands } from "@/components/session/use-runtime-commands"
++import { DeliveryStatus } from "./delivery-status"
++import { codexControls } from "./session-actions"
+ import { SessionMessageQueue } from "@/components/session/session-message-queue"
+ import { useSessionQueue } from "@/features/message-queue/use-session-queue"
+ import { queuedDelivery, type MessageDelivery } from "@/features/message-queue/queue-model"
+@@ -382,7 +384,10 @@ function SessionDetailVisit({
+   const isLocalOptimisticSession = isOptimisticSession(sessionId)
+   // Like goals: a session that is still being created has no queue yet.
+   const queueUsable = Boolean(session && !isLocalOptimisticSession && capabilityIsUsable(effectiveCapabilities, CAPABILITY.queue, sessionRuntimeScope))
+-  const messageQueue = useSessionQueue(token, sessionId, queueUsable)
++  const codex = sessionRuntimeScope?.runtimeType === "codex"
++  const controls = codexControls(codex ? runtimeState : null,
++    codex ? findCapability(effectiveCapabilities, CAPABILITY.sendMessage, sessionRuntimeScope)?.metadata : null)
++  const messageQueue = useSessionQueue(token, sessionId, queueUsable && remote.subscribed, controls.expectedTurnId)
+   const goals = useSessionGoal(token, sessionId, Boolean(session?.takeover && !session.archived && session.connectorStatus === "online" && capabilityIsUsable(effectiveCapabilities,"session.goal",sessionRuntimeScope)), !isLocalOptimisticSession)
+   const commandSessionId = session?.id === sessionId ? sessionId : null
+   const commandCapability = session ? findCapability(effectiveCapabilities, CAPABILITY.commands, sessionRuntimeScope) : null
+@@ -773,10 +778,14 @@ function SessionDetailVisit({
+           attachments: uploadedAttachments.map((attachment) => ({ fileId: attachment.fileId })),
+           clientMessageId,
+           queue: delivery === "interrupt" ? "interrupt" : "auto",
++          expectedTurnId: delivery === "interrupt" ? controls.expectedTurnId : undefined,
+         })
+         const queued = queuedDelivery(response.result)
+         if (queued) messageQueue.ingest(queued)
+-        else timelineFollowRef.current?.resume()
++        else if ((response.result as { nativeQueueId?: string } | null)?.nativeQueueId) {
++          toast.info(chinese ? "已进入 Codex 原生队列，等待原窗口处理。" : "Queued in Codex for the original window.")
++          void refreshControls(session.id).catch(() => undefined)
++        } else timelineFollowRef.current?.resume()
+         return true
+       } catch (err) {
+         toast.error(err instanceof Error && err.message ? err.message : tSession("sendFailed"))
+@@ -819,6 +828,7 @@ function SessionDetailVisit({
+       await selectionChanges.writes.get(session.id)
+       if (delivery === "steer") {
+         const response = await dashboardApi.steerSession(token, session.id, messageText, {
++          expectedTurnId: controls.expectedTurnId,
+           attachments: uploadedAttachments.map((attachment) => ({ fileId: attachment.fileId })),
+           clientMessageId,
+         })
+@@ -829,10 +839,15 @@ function SessionDetailVisit({
+         }
+         return true
+       }
+-      await dashboardApi.sendSessionMessage(token, session.id, messageText, {
++      const deliveryResult = await dashboardApi.sendSessionMessage(token, session.id, messageText, {
+         attachments: uploadedAttachments.map((attachment) => ({ fileId: attachment.fileId })),
+         clientMessageId,
+       })
++      const receipt = deliveryResult.result as { nativeQueueId?: string } | null
++      if (receipt?.nativeQueueId) {
++        toast.info(chinese ? "已进入 Codex 原生队列，等待原窗口处理。" : "Queued in Codex for the original window.")
++        void refreshControls(session.id).catch(() => undefined)
++      }
+       return true
+     } catch (err) {
+       const nextSourceErrorCode = sessionSourceErrorCode(err)
+@@ -841,6 +856,7 @@ function SessionDetailVisit({
+         : err instanceof Error
+           ? err.message
+           : tSession("sendFailed")
++      if (codex) void messageQueue.refresh()
+       markOptimisticMessageFailed(clientMessageId, message)
+       setState((current) => {
+         if (!current) return current
+@@ -878,6 +894,19 @@ function SessionDetailVisit({
+     }
+   }
+ 
++  const chinese = useLocale().startsWith("zh")
++  const refreshControls = async (id: string) => {
++    const [capabilities, runtime] = await Promise.all([
++      dashboardApi.getSessionRuntimeCapabilities(token, id),
++      dashboardApi.getSessionRuntimeState(token, id),
++    ])
++    setState(current => current?.session.id === id ? {
++      ...current,
++      state: runtime.state ?? current.state,
++      effectiveCapabilities: capabilities.capabilitySet,
++    } : current)
++  }
++
+   const handleDismissTakeover = () => {
+     setPendingTakeover(null)
+     interactionTakeoverRef.current?.resolve(false)
+@@ -893,7 +922,10 @@ function SessionDetailVisit({
+       const result = nextTakeover
+         ? await dashboardApi.enableTakeover(token, session.id)
+         : await dashboardApi.disableTakeover(token, session.id)
+-      setState((current) => current ? { ...current, session: result.session } : current)
++      setState((current) => current?.session.id === session.id ? { ...current, session: result.session } : current)
++      if (result.session.takeover) {
++        await refreshControls(session.id).catch(() => toast.error(chinese ? "接管已开启，暂时无法刷新操作权限" : "Takeover enabled. Controls could not refresh."))
++      }
+       onSessionUpdated?.(result.session)
+       setPendingTakeover(null)
+       if (interactionTakeover?.sessionId === session.id
+@@ -908,11 +940,26 @@ function SessionDetailVisit({
+     }
+   }
+ 
++  const handleOpenOwner = async () => {
++    if (!session || interrupting || !controls.canOpenOwner || !controls.expectedTurnId) return
++    setInterrupting(true)
++    try {
++      await dashboardApi.openCodexOwner(token, session.id, controls.expectedTurnId)
++      toast.info(chinese ? "已请求打开这条会话。请在本机 Codex 中点击停止。" : "Open requested. Click Stop in Codex on the host computer.")
++    } catch (err) {
++      toast.error(err instanceof Error ? err.message : (chinese ? "请在原窗口停止当前回合。" : "Stop the turn in its original window."))
++    } finally {
++      setInterrupting(false)
++      void refreshControls(session.id).catch(() => undefined)
++    }
++  }
++
+   const handleInterrupt = async () => {
+     if (!session || interrupting) return
+     setInterrupting(true)
+     try {
+-      await dashboardApi.interruptSession(token, session.id)
++      await dashboardApi.interruptSession(token, session.id, controls.expectedTurnId)
++      void refreshControls(session.id).catch(() => undefined)
+     } catch (err) {
+       toast.error(err instanceof Error ? err.message : tSession("interruptFailed"))
+     } finally {
+@@ -1431,11 +1478,12 @@ function SessionDetailVisit({
+           {planReview && <PlanningReviewPanel planning={planning} target={planReview} />}
+           <div hidden={planReview !== null}>
+           <GoalPanel goals={goals}/>
++          {codex && queueUsable && <DeliveryStatus queue={messageQueue.queue} chinese={chinese} />}
+           <SessionMessageQueue
+             controller={messageQueue}
+             runtimeStatus={runtimeState?.status ?? session.status}
+             canControl={Boolean(session.takeover && !session.archived && session.connectorStatus === "online")}
+-            canInterrupt={capabilityIsUsable(effectiveCapabilities, CAPABILITY.interrupt, sessionRuntimeScope)}
++            canInterrupt={!controls.stale && capabilityIsUsable(effectiveCapabilities, CAPABILITY.interrupt, sessionRuntimeScope)}
+           />
+           <SessionComposer
+             token={token}
+@@ -1459,6 +1507,7 @@ function SessionDetailVisit({
+             onSelectionChange={handleSelectionChange}
+             onSend={handleSend}
+             onInterrupt={handleInterrupt}
++            onOpenOwner={handleOpenOwner}
+             onCommand={handleSessionCommand}
+             onToggleTakeover={() => setPendingTakeover(!session.takeover)}
+           />
+diff --git a/desktop-workbench/renderer/src/components/session/session-composer.tsx b/desktop-workbench/renderer/src/components/session/session-composer.tsx
+index cbc63fcb..d9eea6f1 100644
+--- a/desktop-workbench/renderer/src/components/session/session-composer.tsx
++++ b/desktop-workbench/renderer/src/components/session/session-composer.tsx
+@@ -3,7 +3,7 @@
+ import * as React from "react"
+ import { runtimeFailureOf, useRuntimeErrorText } from "@/lib/runtime-error-text"
+ import { parsePlanningCommand } from "@/features/planning/commands"
+-import { ArrowUp, Check, ChevronDown, ListPlus, Loader2, Square, X } from "lucide-react"
++import { ArrowUp, ExternalLink, Check, ChevronDown, ListPlus, Loader2, Square, X } from "lucide-react"
+ import { toast } from "sonner"
+ 
+ import { Button } from "@/components/ui/button"
+@@ -40,7 +40,9 @@ import type {
+   SessionRuntimeState,
+   SessionView,
+ } from "@/features/dashboard/types"
+-import { useTranslations } from "next-intl"
++import { useLocale, useTranslations } from "next-intl"
++import { StageStatus } from "../agent-platform"
++import { codexControls, primaryInterrupt, sessionActions } from "../session-actions"
+ import {
+   catalogItemDisabledReason,
+   catalogItemEnabled,
+@@ -99,6 +101,7 @@ export function SessionComposer({
+   onSelectionChange,
+   onSend,
+   onInterrupt,
++  onOpenOwner,
+   onCommand,
+   onToggleTakeover,
+ }: {
+@@ -129,6 +132,7 @@ export function SessionComposer({
+     delivery?: MessageDelivery,
+   ) => Promise<boolean>
+   onInterrupt: () => void
++  onOpenOwner: () => void
+   onCommand: (command: string, options: { args: string[]; raw: string }) => Promise<CommandOutcome>
+   onToggleTakeover: () => void
+ }) {
+@@ -184,6 +188,8 @@ export function SessionComposer({
+     runtimeId: sessionRuntimeId(session),
+     runtimeType: sessionRuntimeType(session),
+   }
++  const controls = codexControls(runtimeState, findCapability(effectiveCapabilities, CAPABILITY.sendMessage, runtimeScope)?.metadata)
++  const externalTextOnly = runtimeScope.runtimeType === "codex" && controls.limited
+   const isRunning = runtimeStatus === "running"
+   const isWaitingApproval = runtimeStatus === "waiting_approval"
+   const isBlocked = runtimeStatus === "blocked"
+@@ -196,23 +202,19 @@ export function SessionComposer({
+   const connectorOnline = session.connectorStatus === "online"
+   const sessionBusy = isWaiting || isRunning || isStopping || isWaitingApproval || isBlocked
+   const canUseQueue = capabilityIsUsable(effectiveCapabilities, CAPABILITY.queue, runtimeScope)
+-  // While a turn runs (or earlier messages wait), new messages go to the
+-  // server-owned queue instead of being refused.
+-  const queueMode =
+-    canUseQueue && connectorOnline && !sourceUnavailable && !isDisconnected && !creatingSession &&
+-    (sessionBusy || queueWaiting)
+-  const canSteer = sessionBusy && capabilityIsUsable(effectiveCapabilities, CAPABILITY.steer, runtimeScope)
+-  const acceptsUserInput =
+-    queueMode ||
+-    (connectorOnline &&
+-      !sourceUnavailable &&
+-      !isDisconnected &&
+-      !sessionBusy)
++  const canSteer = !controls.stale && sessionBusy && capabilityIsUsable(effectiveCapabilities, CAPABILITY.steer, runtimeScope)
++  const chinese = useLocale().startsWith("zh")
++  const stage = String(runtimeState?.metadata?.ap_state ?? "")
++  const { completed, clarifying, queueMode, acceptsUserInput, showInterrupt, showBusyControls } = sessionActions({
++    stage, busy: sessionBusy, waitingApproval: isWaitingApproval,
++    online: connectorOnline && !sourceUnavailable && !isDisconnected,
++    creating: Boolean(creatingSession), takeover: session.takeover,
++    canQueue: canUseQueue, queued: queueWaiting,
++    canInterrupt: !controls.stale && capabilityIsUsable(effectiveCapabilities, CAPABILITY.interrupt, runtimeScope),
++  })
+   const canUseSendMessage =
+     queueMode || capabilityIsUsable(effectiveCapabilities, CAPABILITY.sendMessage, runtimeScope)
+   const canUseCommands = capabilityIsUsable(effectiveCapabilities, CAPABILITY.commands, runtimeScope)
+-  const canUseInterrupt = capabilityIsUsable(effectiveCapabilities, CAPABILITY.interrupt, runtimeScope)
+-  const interruptCapability = findCapability(effectiveCapabilities, CAPABILITY.interrupt, runtimeScope)
+   const canUseModelCatalog = capabilityIsUsable(effectiveCapabilities, CAPABILITY.modelCatalog, runtimeScope)
+   const canUsePermissionCatalog = capabilityIsUsable(
+     effectiveCapabilities,
+@@ -220,7 +222,7 @@ export function SessionComposer({
+     runtimeScope,
+   )
+   const canUseEffortCatalog = capabilityIsUsable(effectiveCapabilities, CAPABILITY.effortCatalog, runtimeScope)
+-  const canUseAttachments = capabilityIsUsable(effectiveCapabilities, CAPABILITY.attachment, runtimeScope)
++  const canUseAttachments = !externalTextOnly && capabilityIsUsable(effectiveCapabilities, CAPABILITY.attachment, runtimeScope)
+   const imagesAllowed = attachmentImagesAllowed(effectiveCapabilities, runtimeScope)
+   const allowedMimeTypes = React.useMemo(() => attachmentMimeTypes(effectiveCapabilities, runtimeScope), [effectiveCapabilities, runtimeScope])
+   const {
+@@ -247,14 +249,7 @@ export function SessionComposer({
+     !interrupting &&
+     acceptsUserInput
+   const hasInput = value.trim().length > 0 || attachments.length > 0
+-  const attachmentsReady = attachmentsAllowed && (attachments.length === 0 || (allUploaded && !uploadsPending && !uploadFailed))
+-  const activeSessionCanInterrupt = Boolean(
+-    connectorOnline &&
+-    interruptCapability?.supported &&
+-    interruptCapability.allowed &&
+-    (isWaiting || isRunning || isStopping || isWaitingApproval || isBlocked),
+-  )
+-  const showInterrupt = !creatingSession && canUseInterrupt && activeSessionCanInterrupt
++  const attachmentsReady = (!externalTextOnly || attachments.length === 0) && attachmentsAllowed && (attachments.length === 0 || (allUploaded && !uploadsPending && !uploadFailed))
+   const [selectedPermissionMode, setSelectedPermissionMode] = React.useState("")
+   const [selectedModel, setSelectedModel] = React.useState("")
+   const [selectedReasoning, setSelectedReasoning] = React.useState("")
+@@ -309,9 +304,9 @@ export function SessionComposer({
+   const effortLabel = effortItems.find((item) => item.id === selectedReasoning)?.label ?? (dsh ? actualModel?.reasoningEffort : null) ?? tNew("reasoning")
+   const hasSelectors = Boolean(permissionItems.length > 0 || modelItems.length > 0)
+   const compactSelectors = hasSelectors && ((composerWidth > 0 && composerWidth < 560) || selectorRequest > 0)
+-  const permissionSelectorDisabled = creatingSession || sourceUnavailable || !connectorOnline || !canUsePermissionCatalog
+-  const modelSelectorDisabled = creatingSession || sourceUnavailable || !connectorOnline || !canUseModelCatalog
+-  const effortSelectorDisabled = creatingSession || sourceUnavailable || !connectorOnline || !canUseEffortCatalog
++  const permissionSelectorDisabled = externalTextOnly || creatingSession || sourceUnavailable || !connectorOnline || !canUsePermissionCatalog
++  const modelSelectorDisabled = externalTextOnly || creatingSession || sourceUnavailable || !connectorOnline || !canUseModelCatalog
++  const effortSelectorDisabled = externalTextOnly || creatingSession || sourceUnavailable || !connectorOnline || !canUseEffortCatalog
+   const selectorsDisabled = permissionSelectorDisabled && modelSelectorDisabled
+ 
+   React.useEffect(() => {
+@@ -393,6 +388,8 @@ export function SessionComposer({
+         ? tSession("sourceUnavailablePlaceholder")
+         : !session.takeover
+           ? tSession("readOnlyPlaceholder")
++      : clarifying ? (chinese ? "输入补充说明，发送后继续当前流程" : "Send a clarification to resume")
++      : completed ? (chinese ? "流程已结束，请新建任务" : "Workflow ended. Create a new task.")
+       : pendingInteractionCount > 0
+         ? tSession("waitingApprovalPlaceholder")
+         : isWaiting
+@@ -454,8 +451,14 @@ export function SessionComposer({
+   React.useEffect(() => { setActiveCommandIndex(0) }, [commandQuery])
+   // With something typed, the primary button queues it; empty, it stops the turn.
+   const queueSubmitReady = queueMode && hasInput && mode.kind === "message" && !goalIntent && !goalMode && !planningIntent
++  const openOwner = showBusyControls && isRunning && !showInterrupt && controls.canOpenOwner
++  const ownerLabel = chinese ? "去原窗口停止" : "Stop in Codex"
+   const showInterruptAction =
+-    showInterrupt && (mode.kind === "message" || goalIntent || goalMode) && !showCommandMenu && !queueSubmitReady
++    primaryInterrupt(showInterrupt, clarifying, queueSubmitReady, Boolean(showCommandMenu)) && (mode.kind === "message" || goalIntent || goalMode)
++  const busyLabel = tSession(isStopping ? "composerStopping" : isWaiting ? "composerPending" : isRunning ? "composerRunning" : "composerWaiting")
++  const interruptLabel = showInterrupt
++    ? tSession("interrupt")
++    : tSession(runtimeState?.metadata?.source === "codex.thread_history.state" ? "interruptInCodex" : "interruptUnavailable")
+   const alternativeDeliveries: MessageDelivery[] = queueSubmitReady
+     ? [...(showInterrupt ? (["interrupt"] as const) : []), ...(canSteer ? (["steer"] as const) : [])]
+     : []
+@@ -693,6 +696,7 @@ export function SessionComposer({
+       {goalMode && <Badge variant="outline">{tGoal("title")}<Button type="button" variant="ghost" size="icon-sm" aria-label={tGoal("clearMode")} onClick={()=>setGoalMode(false)}><X/></Button></Badge>}
+       <DragOverlay isDragging={isDragging} />
+       <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
++        {stage && <StageStatus stage={stage} reason={String(runtimeState?.metadata?.ap_reason ?? "")} />}
+         {commandFeedback ? (
+           <Alert variant="destructive" role="alert" className="pr-10">
+             <AlertDescription>
+@@ -825,10 +829,21 @@ export function SessionComposer({
+                 }
+               }}
+               placeholder={placeholder}
+-              disabled={!connectorOnline || isDisconnected || creatingSession || sourceUnavailable}
++              disabled={completed || !connectorOnline || isDisconnected || creatingSession || sourceUnavailable}
+               className="min-h-12 max-h-40 resize-none overflow-y-auto rounded-none border-0 bg-transparent p-0 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
+             />
+           </div>
++          {externalTextOnly && connectorOnline && !sourceUnavailable && (
++            <div className="px-4 pb-1 text-xs text-muted-foreground" role="status">
++              {compactSelectors && <span className="block">{[modelLabel, selectedReasoning && effortLabel, permissionLabel].filter(Boolean).join(" · ")}</span>}
++              {controls.stale ? (chinese ? "回合已切换，正在同步操作权限。" : "Refreshing controls for the new turn.")
++                : openOwner ? (chinese ? "Codex 原窗口正在运行。请在原窗口点击停止，已排队的消息会保留。" : "Running in Codex. Stop the turn in the original window. Queued messages are kept.")
++                : controls.managed ? (chinese ? "本地 Codex 托管中。可发送纯文本，设置请在本地更改。" : "Managed Codex. Send text here and change settings locally.")
++                : chinese
++                ? "原窗口控制中。可发送纯文本，排队消息等待原窗口处理。请在原窗口更改模型和权限。"
++                : "Text only. Queued messages wait for the original window. Change model and permissions there."}
++            </div>
++          )}
+           {/* No wrapping: the option controls shrink instead, so the takeover
+               switch and send button always stay on the same row. */}
+           <div className="flex items-center gap-1 px-3 pb-3 pt-2">
+@@ -985,6 +1000,35 @@ export function SessionComposer({
+               {tSession("takeover")}
+             </div>
+             <span className="mx-1 h-5 w-px shrink-0 bg-border" />
++            {showBusyControls ? (
++              <span role="status" className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
++                <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
++                <span>{busyLabel}</span>
++              </span>
++            ) : null}
++            {showBusyControls && !openOwner && !showInterruptAction ? (
++              <span className="inline-flex shrink-0" title={interruptLabel}>
++                <Button
++                  type="button"
++                  size="icon"
++                  variant="ghost"
++                  className="size-8 rounded-full"
++                  aria-label={interruptLabel}
++                  disabled={!showInterrupt || interrupting}
++                  onClick={onInterrupt}
++                >
++                  <Square className="size-3.5" />
++                </Button>
++              </span>
++            ) : null}
++            {openOwner && (
++              <Button type="button" size="sm" variant="outline" onClick={onOpenOwner}
++                title={chinese ? "在连接器所在电脑打开这个会话，再点击停止" : "Open this thread on the host computer, then click Stop"}
++                disabled={interrupting} className="h-8 shrink-0 gap-1 rounded-full px-2 text-xs">
++                {interrupting ? <Loader2 className="size-3.5 animate-spin" /> : <ExternalLink className="size-3.5" />}
++                {ownerLabel}
++              </Button>
++            )}
+             {alternativeDeliveries.length > 0 ? (
+               <DropdownMenu>
+                 <DropdownMenuTrigger asChild>
+@@ -1019,7 +1063,7 @@ export function SessionComposer({
+                 </DropdownMenuContent>
+               </DropdownMenu>
+             ) : null}
+-            <Button
++            {(!openOwner || hasInput || canSubmitCommand || canSubmitMessage) && <Button
+               type="button"
+               size="icon"
+               aria-label={showInterruptAction ? tSession("interrupt") : queueSubmitReady ? tSession("deliveryQueue") : tSession("send")}
+@@ -1036,7 +1080,7 @@ export function SessionComposer({
+               ) : (
+                 <ArrowUp className="size-4" />
+               )}
+-            </Button>
++            </Button>}
+           </div>
+         </div>
+       </div>
+diff --git a/desktop-workbench/renderer/src/components/task-composer.tsx b/desktop-workbench/renderer/src/components/task-composer.tsx
+index 2f02384a..662cde65 100644
+--- a/desktop-workbench/renderer/src/components/task-composer.tsx
++++ b/desktop-workbench/renderer/src/components/task-composer.tsx
+@@ -6,6 +6,9 @@ import { useWorkspacePreparation } from "@/components/session/use-workspace-prep
+ import { RuntimeCreationStatus } from "@/components/session/runtime-creation-status"
+ import { creationConfigurationDefaults } from "@/features/dashboard/runtime-forms"
+ 
++import { getDesktopServerConnection } from "@/features/desktop/server-connection"
++import { TeamBoard } from "./team-board"
++import { defaultPlan, isPlatform, TeamEditor, type Plan } from "./agent-platform"
+ import * as React from "react"
+ import { parsePlanningCommand } from "@/features/planning/commands"
+ import { X, Monitor, ChevronDown, ArrowUp, Loader2, Check } from "lucide-react"
+@@ -138,6 +141,7 @@ export function TaskComposer() {
+   const {
+     modelConfig,
+     runtimes: workspaceRuntimes,
++    openSession,
+     startSessionCreation,
+     creationEditorDraft,
+     discardCreationEditor,
+@@ -251,6 +255,10 @@ export function TaskComposer() {
+   const [selectedAgent, setSelectedAgent] = React.useState(creationEditorDraft?.request.runtimeId ?? agentOptions[0]?.id ?? "")
+   const selectedRuntime = activeRuntimes(runtimeInventory[selectedConnectorId])
+     .find((runtime) => runtime.runtimeId === selectedAgent) ?? null
++  const ap = isPlatform(selectedRuntime?.runtimeType)
++  const [team, setTeam] = React.useState<Plan>(() =>
++    (creationEditorDraft?.request.runtimeOptions?.agentPlatform as Plan | undefined) ?? defaultPlan())
++  const validTeam = !ap || (team.budget > 0 && team.budget <= 100)
+   const selectedRuntimeScope = selectedRuntime
+     ? { runtimeId: selectedRuntime.runtimeId, runtimeType: selectedRuntime.runtimeType }
+     : undefined
+@@ -505,44 +513,41 @@ export function TaskComposer() {
+     CAPABILITY.permissionCatalog,
+     selectedRuntimeScope,
+   )
++  // Refresh only the active catalog. Keep the last good selections on transient failures.
++  const watchModels = selectedRuntime?.runtimeType === "codex" && !!modelCatalog && !catalogsLoading && loadedCatalogScope === catalogScope
++  const watchPermissions = selectedRuntime?.runtimeType === "dsh" && canUsePermissionCatalog
+   React.useEffect(() => {
+-    if (!authSession?.accessToken || !selectedConnectorId || !selectedAgent ||
+-      selectedRuntime?.runtimeType !== "dsh" || !canUsePermissionCatalog) return
+-    let cancelled = false
+-    let pending = false
++    const token = authSession?.accessToken
++    if (!token || !selectedConnectorId || !selectedAgent || !(watchModels || watchPermissions)) return
++    let disposed = false, pending = false
+     const refresh = async () => {
+-      if (pending || document.visibilityState === "hidden") return
++      if (pending || document.hidden) return
+       pending = true
+       try {
+-        const result = await dashboardApi.getConnectorRuntimePermissionCatalog(
+-          authSession.accessToken,
+-          selectedConnectorId,
+-          selectedAgent,
+-        )
+-        if (!cancelled) setPermissionCatalog((current) =>
+-          current?.runtime === result.catalog.runtime &&
+-          current.revision === result.catalog.revision &&
+-          JSON.stringify(current.permissions) === JSON.stringify(result.catalog.permissions)
+-            ? current : result.catalog,
+-        )
++        if (watchModels) {
++          const { catalog } = await dashboardApi.getConnectorRuntimeModelCatalog(token, selectedConnectorId, selectedAgent)
++          if (!disposed && catalog) setModelCatalog(old => JSON.stringify(old) === JSON.stringify(catalog) ? old : catalog)
++        } else {
++          const { catalog } = await dashboardApi.getConnectorRuntimePermissionCatalog(token, selectedConnectorId, selectedAgent)
++          if (!disposed && catalog) setPermissionCatalog(old => JSON.stringify(old) === JSON.stringify(catalog) ? old : catalog)
++        }
+       } catch {
+-        // The next focus or interval retries without hiding the current catalog.
++        // Retry on focus or at the next interval.
+       } finally {
+         pending = false
+       }
+     }
+-    const onVisible = () => { if (document.visibilityState === "visible") void refresh() }
+-    void refresh()
+-    window.addEventListener("focus", onVisible)
+-    document.addEventListener("visibilitychange", onVisible)
+-    const timer = window.setInterval(() => { void refresh() }, 5_000)
++    if (watchPermissions) void refresh()
++    const timer = window.setInterval(refresh, watchModels ? 60_000 : 5_000)
++    window.addEventListener("focus", refresh)
++    document.addEventListener("visibilitychange", refresh)
+     return () => {
+-      cancelled = true
+-      window.removeEventListener("focus", onVisible)
+-      document.removeEventListener("visibilitychange", onVisible)
++      disposed = true
+       window.clearInterval(timer)
++      window.removeEventListener("focus", refresh)
++      document.removeEventListener("visibilitychange", refresh)
+     }
+-  }, [authSession?.accessToken, canUsePermissionCatalog, permissionRefreshKey, selectedAgent, selectedConnectorId, selectedRuntime?.runtimeType])
++  }, [authSession?.accessToken, selectedAgent, selectedConnectorId, watchModels, watchPermissions, permissionRefreshKey])
+   const canUseAttachments = capabilityIsUsable(
+     runtimeCapabilities,
+     CAPABILITY.attachment,
+@@ -769,7 +774,7 @@ export function TaskComposer() {
+   const recoveryTargetUnavailable = Boolean(creationEditorDraft && !recoveryTargetChanged && !runtimeInventoryLoading
+     && (selectedConnectorId !== creationEditorDraft.request.connectorId || selectedAgent !== creationEditorDraft.request.runtimeId))
+   const capabilitiesReady = loadedCatalogScope === catalogScope && runtimeCapabilities !== null && selectedRuntime?.status === "running"
+-  const canCreate =
++  const canCreate = validTeam &&
+     capabilitiesReady &&
+     !recoveryTargetUnavailable &&
+     Boolean(authSession?.accessToken && selectedConnector && selectedRuntime && workspace?.path) &&
+@@ -801,6 +806,7 @@ export function TaskComposer() {
+   const compactSelectors = composerWidth > 0 && composerWidth < 640
+ 
+   const handleCreate = async () => {
++    if (!validTeam) return
+     const planIntent = parsePlanningCommand(prompt)
+     if (planIntent && planIntent.command !== "submit_task") {
+       if (attachments.length) { toast.error(tPlanning("attachmentTask")); return }
+@@ -915,6 +921,7 @@ export function TaskComposer() {
+         ),
+         title: prompt.trim() || undefined,
+         cwd: project.workspacePath,
++        ...(ap ? { runtimeOptions: {agentPlatform: team} } : {}),
+         ...(selectedRuntime?.runtimeType === "dsh" ? {
+           runtimeOptions: {
+             agentPreset: selectedRuntime.config?.defaultAgentPreset ?? selectedRuntime.defaults?.defaultAgentPreset,
+@@ -945,7 +952,7 @@ export function TaskComposer() {
+           content: useGoal ? goalObjective : planIntent ? planIntent.content ?? "" : usePlanning ? prompt : messageText,
+           ...(useGoal ? { goalIntent: { mode: "goal" as const, operationId: clientMessageId } } : {}),
+           ...(usePlanning ? { planningIntent: { mode: "plan" as const, operationId: clientMessageId } } : {}),
+-          selections, clientMessageId,
++          selections: ap ? {} : selections, clientMessageId,
+         },
+         ...(needsPreparation && preparation.operation ? { preparedWorkspace: { preparationId: preparation.operation.id,
+           expectedRevision: preparation.operation.state.revision, catalogRevision: preparation.operation.state.catalogRevision!, ...(preparation.operation.state.configuration ? { configuration: preparedConfiguration } : {}) } } : {}),
+@@ -1041,6 +1048,7 @@ export function TaskComposer() {
+           <span className="ml-1 inline-block h-[0.9em] w-0.5 translate-y-[0.1em] rounded-full bg-muted-foreground motion-safe:animate-[composer-caret_1s_steps(1,end)_infinite]" aria-hidden="true" />
+         </h1>
+ 
++        {authSession?.accessToken && <TeamBoard key={authSession.userId} owner={authSession.userId} serverUrl={getDesktopServerConnection()?.serverUrl} token={authSession.accessToken} connector={selectedConnectorId} runtime={selectedAgent} cwd={workspace?.path} initialGoal={prompt} openSession={openSession} />}
+         <RuntimeCreationStatus />
+         {needsPreparation && preparationNeedsAttention ? (
+           <div className="mb-4">
+@@ -1069,6 +1077,7 @@ export function TaskComposer() {
+             {planningCreation && <Badge variant="outline">{tPlanning("creationIntent")}</Badge>}
+             <AttachmentPreviewList attachments={attachments} onRemove={remove} />
+             {attachmentError ? <p role="alert" className="text-xs text-destructive">{attachmentError}</p> : null}
++            {ap && <TeamEditor plan={team} change={setTeam} owner={selectedConnectorId} />}
+             <Textarea
+               value={prompt}
+               onChange={(event) => setPrompt(event.currentTarget.value)}
+diff --git a/desktop-workbench/renderer/src/features/dashboard/api.ts b/desktop-workbench/renderer/src/features/dashboard/api.ts
+index 74ae03fb..21ad4d60 100644
+--- a/desktop-workbench/renderer/src/features/dashboard/api.ts
++++ b/desktop-workbench/renderer/src/features/dashboard/api.ts
+@@ -712,10 +712,18 @@ export class DashboardApi {
+     );
+   }
+ 
+-  interruptSession(token: string, sessionId: string): Promise<RpcResponse<unknown>> {
++  openCodexOwner(token: string, sessionId: string, expectedTurnId: string): Promise<void> {
++    return this.client.post<void>(
++      '/sessions/' + encodeURIComponent(sessionId) + '/runtime/open-owner',
++      { expectedTurnId },
++      { token },
++    )
++  }
++
++  interruptSession(token: string, sessionId: string, expectedTurnId?: string): Promise<RpcResponse<unknown>> {
+     return this.client.post<RpcResponse<unknown>>(
+       `/sessions/${encodeURIComponent(sessionId)}/runtime/interrupt`,
+-      {},
++      { expectedTurnId },
+       { token },
+     );
+   }
+@@ -777,6 +785,7 @@ export class DashboardApi {
+       `/sessions/${encodeURIComponent(sessionId)}/runtime/messages`,
+       {
+         content,
++        expectedTurnId: options.expectedTurnId,
+         ...(attachments && attachments.length > 0 ? { attachments } : {}),
+         ...(clientMessageId ? { clientMessageId } : {}),
+         ...(queue ? { queue } : {}),
+@@ -797,6 +806,7 @@ export class DashboardApi {
+       `/sessions/${encodeURIComponent(sessionId)}/runtime/steer`,
+       {
+         content,
++        expectedTurnId: options.expectedTurnId,
+         ...(attachments && attachments.length > 0 ? { attachments } : {}),
+         ...(clientMessageId ? { clientMessageId } : {}),
+       },
+@@ -820,8 +830,8 @@ export class DashboardApi {
+     return this.client.post<SessionQueueState>(`${queuePath(sessionId)}/${encodeURIComponent(messageId)}/retry`, {}, { token });
+   }
+ 
+-  sendSessionQueueItemNow(token: string, sessionId: string, messageId: string): Promise<SessionQueueState> {
+-    return this.client.post<SessionQueueState>(`${queuePath(sessionId)}/${encodeURIComponent(messageId)}/send-now`, {}, { token });
++  sendSessionQueueItemNow(token: string, sessionId: string, messageId: string, expectedTurnId?: string): Promise<SessionQueueState> {
++    return this.client.post<SessionQueueState>(`${queuePath(sessionId)}/${encodeURIComponent(messageId)}/send-now`, { expectedTurnId }, { token });
+   }
+ 
+   resumeSessionQueue(token: string, sessionId: string): Promise<SessionQueueState> {
+diff --git a/desktop-workbench/renderer/src/features/dashboard/runtime-workflows.ts b/desktop-workbench/renderer/src/features/dashboard/runtime-workflows.ts
+index e26bb2b4..e9491bbe 100644
+--- a/desktop-workbench/renderer/src/features/dashboard/runtime-workflows.ts
++++ b/desktop-workbench/renderer/src/features/dashboard/runtime-workflows.ts
+@@ -1,4 +1,5 @@
+ import type { PlanningCreationIntent } from "@/generated/runtime-workflows/v1_2/creation-request"
++import { createClientId } from "@/lib/id"
+ import { apiClient } from "@/lib/api"
+ import type { InlineAttachmentRef } from "./types"
+ import type { WorkflowView as ProtocolWorkflowView } from "@/generated/runtime-workflows/v1_2/workflow-view"
+@@ -40,5 +41,5 @@ export const workflowApi = {
+       interactionId: interaction.interactionId, requestRevision: interaction.requestRevision, ownerGeneration: interaction.ownerGeneration,
+       responseOperationId: crypto.randomUUID(), actionId, ...(input === undefined ? {} : { input }),
+     }, { token }),
+-  cancel: (token: string, operation: WorkflowView) => apiClient.post<WorkflowView>(`/runtime-workflows/${operation.kind}/${encodeURIComponent(operation.id)}/cancel`, { operationId: crypto.randomUUID() }, { token }),
++  cancel: (token: string, operation: WorkflowView) => apiClient.post<WorkflowView>(`/runtime-workflows/${operation.kind}/${encodeURIComponent(operation.id)}/cancel`, { operationId: createClientId("cancel") }, { token }),
+ }
+diff --git a/desktop-workbench/renderer/src/features/dashboard/types.ts b/desktop-workbench/renderer/src/features/dashboard/types.ts
+index b40281bb..352dd79c 100644
+--- a/desktop-workbench/renderer/src/features/dashboard/types.ts
++++ b/desktop-workbench/renderer/src/features/dashboard/types.ts
+@@ -899,6 +899,7 @@ export type InlineAttachmentRef = AttachmentRef & {
+ };
+ 
+ export type MessageSendOptions = {
++  expectedTurnId?: string;
+   attachments?: AttachmentRef[];
+   clientMessageId?: string;
+   /** Only sent when ``session.queue`` is usable and the message must wait. */
+diff --git a/desktop-workbench/renderer/src/features/desktop/bridge.ts b/desktop-workbench/renderer/src/features/desktop/bridge.ts
+index 166d8e78..23e0a9dc 100644
+--- a/desktop-workbench/renderer/src/features/desktop/bridge.ts
++++ b/desktop-workbench/renderer/src/features/desktop/bridge.ts
+@@ -277,8 +277,19 @@ declare global {
+   }
+ }
+ 
++// An externally supervised Connector owns the device for this build.
++// Keep Electron's server/auth and window APIs, never start or re-pair a local device.
++let remoteBridge: DesktopWorkbenchBridge | undefined
++
+ export function getDesktopWorkbenchBridge(): DesktopWorkbenchBridge | null {
+   if (typeof window === "undefined") return null
++  if (process.env.NEXT_PUBLIC_RUNWEFT_REMOTE_CLIENT === "1" && window.desktopWorkbench) {
++    remoteBridge ??= {
++      ...window.desktopWorkbench, ownership: undefined, device: undefined,
++      connector: undefined, environment: undefined, onboarding: undefined,
++    }
++    return remoteBridge
++  }
+   return window.desktopWorkbench ?? null
+ }
+ 
+diff --git a/desktop-workbench/renderer/src/features/message-queue/use-session-queue.ts b/desktop-workbench/renderer/src/features/message-queue/use-session-queue.ts
+index ced571b2..3b76e991 100644
+--- a/desktop-workbench/renderer/src/features/message-queue/use-session-queue.ts
++++ b/desktop-workbench/renderer/src/features/message-queue/use-session-queue.ts
+@@ -13,7 +13,7 @@ type Visit = { sessionId: string; token: string }
+  * The session's server-owned message queue: loaded once per visit, then kept
+  * current from ``runtime.queue.updated`` events and from action responses.
+  */
+-export function useSessionQueue(token: string, sessionId: string, enabled: boolean) {
++export function useSessionQueue(token: string, sessionId: string, enabled: boolean, expectedTurnId?: string) {
+   const visit = React.useRef<Visit>({ token, sessionId })
+   if (visit.current.token !== token || visit.current.sessionId !== sessionId) {
+     visit.current = { token, sessionId }
+@@ -43,7 +43,10 @@ export function useSessionQueue(token: string, sessionId: string, enabled: boole
+   }, [ingest])
+ 
+   React.useEffect(() => {
+-    if (enabled) void refresh()
++    if (!enabled) return
++    void refresh()
++    window.addEventListener("focus", refresh)
++    return () => window.removeEventListener("focus", refresh)
+   }, [enabled, refresh, sessionId, token])
+ 
+   const run = React.useCallback(
+@@ -76,7 +79,7 @@ export function useSessionQueue(token: string, sessionId: string, enabled: boole
+     retry: (messageId: string, failure: string) =>
+       run(messageId, () => dashboardApi.retrySessionQueueItem(token, sessionId, messageId), failure),
+     sendNow: (messageId: string, failure: string) =>
+-      run(messageId, () => dashboardApi.sendSessionQueueItemNow(token, sessionId, messageId), failure),
++      run(messageId, () => dashboardApi.sendSessionQueueItemNow(token, sessionId, messageId, expectedTurnId), failure),
+     edit: (messageId: string, content: string, failure: string) =>
+       run(messageId, () => dashboardApi.updateSessionQueueItem(token, sessionId, messageId, content), failure),
+     resume: (failure: string) => run(null, () => dashboardApi.resumeSessionQueue(token, sessionId), failure),
+diff --git a/desktop-workbench/renderer/test/session-switch-cache.test.mjs b/desktop-workbench/renderer/test/session-switch-cache.test.mjs
+index 2eea76b9..8ca38ba3 100644
+--- a/desktop-workbench/renderer/test/session-switch-cache.test.mjs
++++ b/desktop-workbench/renderer/test/session-switch-cache.test.mjs
+@@ -49,7 +49,7 @@ const stubs = {
+ }
+ const mockHooks = registerHooks({
+   resolve(specifier, context, next) {
+-    if (specifier === "next-intl") return { url: "data:text/javascript,export const useTranslations=()=>globalThis.qaTranslate", shortCircuit: true }
++    if (specifier === "next-intl") return { url: "data:text/javascript,export const useTranslations=()=>globalThis.qaTranslate, useLocale=()=>'zh-CN'", shortCircuit: true }
+     return next(specifier, context)
+   },
+   load(url, context, next) {
+diff --git a/web-next/package.json b/web-next/package.json
+index 9c22068a..11ecdee1 100644
+--- a/web-next/package.json
++++ b/web-next/package.json
+@@ -75,7 +75,7 @@
+     "react-easy-crop": "^6.0.2",
+     "react-is": "^19.2.7",
+     "react-markdown": "^10.1.0",
+-    "react-resizable-panels": "^4.11.2",
++    "react-resizable-panels": "4.24.1",
+     "recharts": "^3.8.1",
+     "rehype-katex": "^7.0.1",
+     "remark-gfm": "^4.0.1",
+diff --git a/web-next/src/components/session-detail.tsx b/web-next/src/components/session-detail.tsx
+index 86cdef1f..d580e1be 100644
+--- a/web-next/src/components/session-detail.tsx
++++ b/web-next/src/components/session-detail.tsx
+@@ -37,7 +37,7 @@ import type {
+   SessionView,
+   TimelineItem,
+ } from "@/features/dashboard/types"
+-import { useTranslations } from "next-intl"
++import { useLocale, useTranslations } from "next-intl"
+ import { InteractionCard, NotificationCard } from "@/components/session/session-approval-card"
+ import { SessionSkeleton, SessionSkeletonInline } from "@/components/session/session-skeleton"
+ import { TimelineEntry } from "@/components/session/session-timeline-entry"
+@@ -59,6 +59,8 @@ import { CAPABILITY, capabilityIsUsable, findCapability } from "@/components/ses
+ import { SessionComposer, type AttachedFile } from "@/components/session/session-composer"
+ import { commandResult, commandTransportFailure, type CommandOutcome } from "@/components/session/runtime-command-model"
+ import { useRuntimeCommands } from "@/components/session/use-runtime-commands"
++import { DeliveryStatus } from "./delivery-status"
++import { codexControls } from "./session-actions"
+ import { SessionMessageQueue } from "@/components/session/session-message-queue"
+ import { useSessionQueue } from "@/features/message-queue/use-session-queue"
+ import { queuedDelivery, type MessageDelivery } from "@/features/message-queue/queue-model"
+@@ -382,7 +384,10 @@ function SessionDetailVisit({
+   const isLocalOptimisticSession = isOptimisticSession(sessionId)
+   // Like goals: a session that is still being created has no queue yet.
+   const queueUsable = Boolean(session && !isLocalOptimisticSession && capabilityIsUsable(effectiveCapabilities, CAPABILITY.queue, sessionRuntimeScope))
+-  const messageQueue = useSessionQueue(token, sessionId, queueUsable)
++  const codex = sessionRuntimeScope?.runtimeType === "codex"
++  const controls = codexControls(codex ? runtimeState : null,
++    codex ? findCapability(effectiveCapabilities, CAPABILITY.sendMessage, sessionRuntimeScope)?.metadata : null)
++  const messageQueue = useSessionQueue(token, sessionId, queueUsable && remote.subscribed, controls.expectedTurnId)
+   const goals = useSessionGoal(token, sessionId, Boolean(session?.takeover && !session.archived && session.connectorStatus === "online" && capabilityIsUsable(effectiveCapabilities,"session.goal",sessionRuntimeScope)), !isLocalOptimisticSession)
+   const commandSessionId = session?.id === sessionId ? sessionId : null
+   const commandCapability = session ? findCapability(effectiveCapabilities, CAPABILITY.commands, sessionRuntimeScope) : null
+@@ -774,10 +779,14 @@ function SessionDetailVisit({
+           attachments: uploadedAttachments.map((attachment) => ({ fileId: attachment.fileId })),
+           clientMessageId,
+           queue: delivery === "interrupt" ? "interrupt" : "auto",
++          expectedTurnId: delivery === "interrupt" ? controls.expectedTurnId : undefined,
+         })
+         const queued = queuedDelivery(response.result)
+         if (queued) messageQueue.ingest(queued)
+-        else timelineFollowRef.current?.resume()
++        else if ((response.result as { nativeQueueId?: string } | null)?.nativeQueueId) {
++          toast.info(chinese ? "已进入 Codex 原生队列，等待原窗口处理。" : "Queued in Codex for the original window.")
++          void refreshControls(session.id).catch(() => undefined)
++        } else timelineFollowRef.current?.resume()
+         return true
+       } catch (err) {
+         toast.error(err instanceof Error && err.message ? err.message : tSession("sendFailed"))
+@@ -820,6 +829,7 @@ function SessionDetailVisit({
+       await selectionChanges.writes.get(session.id)
+       if (delivery === "steer") {
+         const response = await dashboardApi.steerSession(token, session.id, messageText, {
++          expectedTurnId: controls.expectedTurnId,
+           attachments: uploadedAttachments.map((attachment) => ({ fileId: attachment.fileId })),
+           clientMessageId,
+         })
+@@ -830,10 +840,15 @@ function SessionDetailVisit({
+         }
+         return true
+       }
+-      await dashboardApi.sendSessionMessage(token, session.id, messageText, {
++      const deliveryResult = await dashboardApi.sendSessionMessage(token, session.id, messageText, {
+         attachments: uploadedAttachments.map((attachment) => ({ fileId: attachment.fileId })),
+         clientMessageId,
+       })
++      const receipt = deliveryResult.result as { nativeQueueId?: string } | null
++      if (receipt?.nativeQueueId) {
++        toast.info(chinese ? "已进入 Codex 原生队列，等待原窗口处理。" : "Queued in Codex for the original window.")
++        void refreshControls(session.id).catch(() => undefined)
++      }
+       return true
+     } catch (err) {
+       const nextSourceErrorCode = sessionSourceErrorCode(err)
+@@ -842,6 +857,7 @@ function SessionDetailVisit({
+         : err instanceof Error
+           ? err.message
+           : tSession("sendFailed")
++      if (codex) void messageQueue.refresh()
+       markOptimisticMessageFailed(clientMessageId, message)
+       setState((current) => {
+         if (!current) return current
+@@ -879,6 +895,19 @@ function SessionDetailVisit({
+     }
+   }
+ 
++  const chinese = useLocale().startsWith("zh")
++  const refreshControls = async (id: string) => {
++    const [capabilities, runtime] = await Promise.all([
++      dashboardApi.getSessionRuntimeCapabilities(token, id),
++      dashboardApi.getSessionRuntimeState(token, id),
++    ])
++    setState(current => current?.session.id === id ? {
++      ...current,
++      state: runtime.state ?? current.state,
++      effectiveCapabilities: capabilities.capabilitySet,
++    } : current)
++  }
++
+   const handleDismissTakeover = () => {
+     setPendingTakeover(null)
+     interactionTakeoverRef.current?.resolve(false)
+@@ -894,7 +923,10 @@ function SessionDetailVisit({
+       const result = nextTakeover
+         ? await dashboardApi.enableTakeover(token, session.id)
+         : await dashboardApi.disableTakeover(token, session.id)
+-      setState((current) => current ? { ...current, session: result.session } : current)
++      setState((current) => current?.session.id === session.id ? { ...current, session: result.session } : current)
++      if (result.session.takeover) {
++        await refreshControls(session.id).catch(() => toast.error(chinese ? "接管已开启，暂时无法刷新操作权限" : "Takeover enabled. Controls could not refresh."))
++      }
+       onSessionUpdated?.(result.session)
+       setPendingTakeover(null)
+       if (interactionTakeover?.sessionId === session.id
+@@ -909,11 +941,26 @@ function SessionDetailVisit({
+     }
+   }
+ 
++  const handleOpenOwner = async () => {
++    if (!session || interrupting || !controls.canOpenOwner || !controls.expectedTurnId) return
++    setInterrupting(true)
++    try {
++      await dashboardApi.openCodexOwner(token, session.id, controls.expectedTurnId)
++      toast.info(chinese ? "已请求打开这条会话。请在本机 Codex 中点击停止。" : "Open requested. Click Stop in Codex on the host computer.")
++    } catch (err) {
++      toast.error(err instanceof Error ? err.message : (chinese ? "请在原窗口停止当前回合。" : "Stop the turn in its original window."))
++    } finally {
++      setInterrupting(false)
++      void refreshControls(session.id).catch(() => undefined)
++    }
++  }
++
+   const handleInterrupt = async () => {
+     if (!session || interrupting) return
+     setInterrupting(true)
+     try {
+-      await dashboardApi.interruptSession(token, session.id)
++      await dashboardApi.interruptSession(token, session.id, controls.expectedTurnId)
++      void refreshControls(session.id).catch(() => undefined)
+     } catch (err) {
+       toast.error(err instanceof Error ? err.message : tSession("interruptFailed"))
+     } finally {
+@@ -1432,11 +1479,12 @@ function SessionDetailVisit({
+           {planReview && <PlanningReviewPanel planning={planning} target={planReview} />}
+           <div hidden={planReview !== null}>
+           <GoalPanel goals={goals}/>
++          {codex && queueUsable && <DeliveryStatus queue={messageQueue.queue} chinese={chinese} />}
+           <SessionMessageQueue
+             controller={messageQueue}
+             runtimeStatus={runtimeState?.status ?? session.status}
+             canControl={Boolean(session.takeover && !session.archived && session.connectorStatus === "online")}
+-            canInterrupt={capabilityIsUsable(effectiveCapabilities, CAPABILITY.interrupt, sessionRuntimeScope)}
++            canInterrupt={!controls.stale && capabilityIsUsable(effectiveCapabilities, CAPABILITY.interrupt, sessionRuntimeScope)}
+           />
+           <SessionComposer
+             token={token}
+@@ -1460,6 +1508,7 @@ function SessionDetailVisit({
+             onSelectionChange={handleSelectionChange}
+             onSend={handleSend}
+             onInterrupt={handleInterrupt}
++            onOpenOwner={handleOpenOwner}
+             onCommand={handleSessionCommand}
+             onToggleTakeover={() => setPendingTakeover(!session.takeover)}
+           />
+diff --git a/web-next/src/components/session/session-composer.tsx b/web-next/src/components/session/session-composer.tsx
+index 69a73c57..1b41a889 100644
+--- a/web-next/src/components/session/session-composer.tsx
++++ b/web-next/src/components/session/session-composer.tsx
+@@ -3,7 +3,7 @@
+ import * as React from "react"
+ import { runtimeFailureOf, useRuntimeErrorText } from "@/lib/runtime-error-text"
+ import { parsePlanningCommand } from "@/features/planning/commands"
+-import { ArrowUp, Check, ChevronDown, ListPlus, Loader2, Square, X } from "lucide-react"
++import { ArrowUp, ExternalLink, Check, ChevronDown, ListPlus, Loader2, Square, X } from "lucide-react"
+ import { toast } from "sonner"
+ 
+ import { Button } from "@/components/ui/button"
+@@ -40,7 +40,9 @@ import type {
+   SessionRuntimeState,
+   SessionView,
+ } from "@/features/dashboard/types"
+-import { useTranslations } from "next-intl"
++import { useLocale, useTranslations } from "next-intl"
++import { StageStatus } from "../agent-platform"
++import { codexControls, primaryInterrupt, sessionActions } from "../session-actions"
+ import {
+   catalogItemDisabledReason,
+   catalogItemEnabled,
+@@ -99,6 +101,7 @@ export function SessionComposer({
+   onSelectionChange,
+   onSend,
+   onInterrupt,
++  onOpenOwner,
+   onCommand,
+   onToggleTakeover,
+ }: {
+@@ -129,6 +132,7 @@ export function SessionComposer({
+     delivery?: MessageDelivery,
+   ) => Promise<boolean>
+   onInterrupt: () => void
++  onOpenOwner: () => void
+   onCommand: (command: string, options: { args: string[]; raw: string }) => Promise<CommandOutcome>
+   onToggleTakeover: () => void
+ }) {
+@@ -184,6 +188,8 @@ export function SessionComposer({
+     runtimeId: sessionRuntimeId(session),
+     runtimeType: sessionRuntimeType(session),
+   }
++  const controls = codexControls(runtimeState, findCapability(effectiveCapabilities, CAPABILITY.sendMessage, runtimeScope)?.metadata)
++  const externalTextOnly = runtimeScope.runtimeType === "codex" && controls.limited
+   const isRunning = runtimeStatus === "running"
+   const isWaitingApproval = runtimeStatus === "waiting_approval"
+   const isBlocked = runtimeStatus === "blocked"
+@@ -196,23 +202,19 @@ export function SessionComposer({
+   const connectorOnline = session.connectorStatus === "online"
+   const sessionBusy = isWaiting || isRunning || isStopping || isWaitingApproval || isBlocked
+   const canUseQueue = capabilityIsUsable(effectiveCapabilities, CAPABILITY.queue, runtimeScope)
+-  // While a turn runs (or earlier messages wait), new messages go to the
+-  // server-owned queue instead of being refused.
+-  const queueMode =
+-    canUseQueue && connectorOnline && !sourceUnavailable && !isDisconnected && !creatingSession &&
+-    (sessionBusy || queueWaiting)
+-  const canSteer = sessionBusy && capabilityIsUsable(effectiveCapabilities, CAPABILITY.steer, runtimeScope)
+-  const acceptsUserInput =
+-    queueMode ||
+-    (connectorOnline &&
+-      !sourceUnavailable &&
+-      !isDisconnected &&
+-      !sessionBusy)
++  const canSteer = !controls.stale && sessionBusy && capabilityIsUsable(effectiveCapabilities, CAPABILITY.steer, runtimeScope)
++  const chinese = useLocale().startsWith("zh")
++  const stage = String(runtimeState?.metadata?.ap_state ?? "")
++  const { completed, clarifying, queueMode, acceptsUserInput, showInterrupt, showBusyControls } = sessionActions({
++    stage, busy: sessionBusy, waitingApproval: isWaitingApproval,
++    online: connectorOnline && !sourceUnavailable && !isDisconnected,
++    creating: Boolean(creatingSession), takeover: session.takeover,
++    canQueue: canUseQueue, queued: queueWaiting,
++    canInterrupt: !controls.stale && capabilityIsUsable(effectiveCapabilities, CAPABILITY.interrupt, runtimeScope),
++  })
+   const canUseSendMessage =
+     queueMode || capabilityIsUsable(effectiveCapabilities, CAPABILITY.sendMessage, runtimeScope)
+   const canUseCommands = capabilityIsUsable(effectiveCapabilities, CAPABILITY.commands, runtimeScope)
+-  const canUseInterrupt = capabilityIsUsable(effectiveCapabilities, CAPABILITY.interrupt, runtimeScope)
+-  const interruptCapability = findCapability(effectiveCapabilities, CAPABILITY.interrupt, runtimeScope)
+   const canUseModelCatalog = capabilityIsUsable(effectiveCapabilities, CAPABILITY.modelCatalog, runtimeScope)
+   const canUsePermissionCatalog = capabilityIsUsable(
+     effectiveCapabilities,
+@@ -220,7 +222,7 @@ export function SessionComposer({
+     runtimeScope,
+   )
+   const canUseEffortCatalog = capabilityIsUsable(effectiveCapabilities, CAPABILITY.effortCatalog, runtimeScope)
+-  const canUseAttachments = capabilityIsUsable(effectiveCapabilities, CAPABILITY.attachment, runtimeScope)
++  const canUseAttachments = !externalTextOnly && capabilityIsUsable(effectiveCapabilities, CAPABILITY.attachment, runtimeScope)
+   const imagesAllowed = attachmentImagesAllowed(effectiveCapabilities, runtimeScope)
+   const allowedMimeTypes = React.useMemo(() => attachmentMimeTypes(effectiveCapabilities, runtimeScope), [effectiveCapabilities, runtimeScope])
+   const {
+@@ -247,14 +249,7 @@ export function SessionComposer({
+     !interrupting &&
+     acceptsUserInput
+   const hasInput = value.trim().length > 0 || attachments.length > 0
+-  const attachmentsReady = attachmentsAllowed && (attachments.length === 0 || (allUploaded && !uploadsPending && !uploadFailed))
+-  const activeSessionCanInterrupt = Boolean(
+-    connectorOnline &&
+-    interruptCapability?.supported &&
+-    interruptCapability.allowed &&
+-    (isWaiting || isRunning || isStopping || isWaitingApproval || isBlocked),
+-  )
+-  const showInterrupt = !creatingSession && canUseInterrupt && activeSessionCanInterrupt
++  const attachmentsReady = (!externalTextOnly || attachments.length === 0) && attachmentsAllowed && (attachments.length === 0 || (allUploaded && !uploadsPending && !uploadFailed))
+   const [selectedPermissionMode, setSelectedPermissionMode] = React.useState("")
+   const [selectedModel, setSelectedModel] = React.useState("")
+   const [selectedReasoning, setSelectedReasoning] = React.useState("")
+@@ -309,9 +304,9 @@ export function SessionComposer({
+   const effortLabel = effortItems.find((item) => item.id === selectedReasoning)?.label ?? (dsh ? actualModel?.reasoningEffort : null) ?? tNew("reasoning")
+   const hasSelectors = Boolean(permissionItems.length > 0 || modelItems.length > 0)
+   const compactSelectors = hasSelectors && ((composerWidth > 0 && composerWidth < 560) || selectorRequest > 0)
+-  const permissionSelectorDisabled = creatingSession || sourceUnavailable || !connectorOnline || !canUsePermissionCatalog
+-  const modelSelectorDisabled = creatingSession || sourceUnavailable || !connectorOnline || !canUseModelCatalog
+-  const effortSelectorDisabled = creatingSession || sourceUnavailable || !connectorOnline || !canUseEffortCatalog
++  const permissionSelectorDisabled = externalTextOnly || creatingSession || sourceUnavailable || !connectorOnline || !canUsePermissionCatalog
++  const modelSelectorDisabled = externalTextOnly || creatingSession || sourceUnavailable || !connectorOnline || !canUseModelCatalog
++  const effortSelectorDisabled = externalTextOnly || creatingSession || sourceUnavailable || !connectorOnline || !canUseEffortCatalog
+   const selectorsDisabled = permissionSelectorDisabled && modelSelectorDisabled
+ 
+   React.useEffect(() => {
+@@ -393,6 +388,8 @@ export function SessionComposer({
+     ? tSession("readOnlyPlaceholder")
+     : isDisconnected || !connectorOnline
+       ? tSession("deviceOfflinePlaceholder")
++      : clarifying ? (chinese ? "输入补充说明，发送后继续当前流程" : "Send a clarification to resume")
++      : completed ? (chinese ? "流程已结束，请新建任务" : "Workflow ended. Create a new task.")
+       : pendingInteractionCount > 0
+         ? tSession("waitingApprovalPlaceholder")
+         : isWaiting
+@@ -454,8 +451,10 @@ export function SessionComposer({
+   React.useEffect(() => { setActiveCommandIndex(0) }, [commandQuery])
+   // With something typed, the primary button queues it; empty, it stops the turn.
+   const queueSubmitReady = queueMode && hasInput && mode.kind === "message" && !goalIntent && !goalMode && !planningIntent
++  const openOwner = showBusyControls && isRunning && !showInterrupt && controls.canOpenOwner
++  const ownerLabel = chinese ? "去原窗口停止" : "Stop in Codex"
+   const showInterruptAction =
+-    showInterrupt && (mode.kind === "message" || goalIntent || goalMode) && !showCommandMenu && !queueSubmitReady
++    primaryInterrupt(showInterrupt, clarifying, queueSubmitReady, Boolean(showCommandMenu)) && (mode.kind === "message" || goalIntent || goalMode)
+   const alternativeDeliveries: MessageDelivery[] = queueSubmitReady
+     ? [...(showInterrupt ? (["interrupt"] as const) : []), ...(canSteer ? (["steer"] as const) : [])]
+     : []
+@@ -693,6 +692,7 @@ export function SessionComposer({
+       {goalMode && <Badge variant="outline">{tGoal("title")}<Button type="button" variant="ghost" size="icon-sm" aria-label={tGoal("clearMode")} onClick={()=>setGoalMode(false)}><X/></Button></Badge>}
+       <DragOverlay isDragging={isDragging} />
+       <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
++        {stage && <StageStatus stage={stage} reason={String(runtimeState?.metadata?.ap_reason ?? "")} />}
+         {commandFeedback ? (
+           <Alert variant="destructive" role="alert" className="pr-10">
+             <AlertDescription>
+@@ -825,10 +825,21 @@ export function SessionComposer({
+                 }
+               }}
+               placeholder={placeholder}
+-              disabled={!connectorOnline || creatingSession || sourceUnavailable}
++              disabled={completed || !connectorOnline || creatingSession || sourceUnavailable}
+               className="min-h-12 max-h-40 resize-none overflow-y-auto rounded-none border-0 bg-transparent p-0 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
+             />
+           </div>
++          {externalTextOnly && connectorOnline && !sourceUnavailable && (
++            <div className="px-4 pb-1 text-xs text-muted-foreground" role="status">
++              {compactSelectors && <span className="block">{[modelLabel, selectedReasoning && effortLabel, permissionLabel].filter(Boolean).join(" · ")}</span>}
++              {controls.stale ? (chinese ? "回合已切换，正在同步操作权限。" : "Refreshing controls for the new turn.")
++                : openOwner ? (chinese ? "Codex 原窗口正在运行。请在原窗口点击停止，已排队的消息会保留。" : "Running in Codex. Stop the turn in the original window. Queued messages are kept.")
++                : controls.managed ? (chinese ? "本地 Codex 托管中。可发送纯文本，设置请在本地更改。" : "Managed Codex. Send text here and change settings locally.")
++                : chinese
++                ? "原窗口控制中。可发送纯文本，排队消息等待原窗口处理。请在原窗口更改模型和权限。"
++                : "Text only. Queued messages wait for the original window. Change model and permissions there."}
++            </div>
++          )}
+           {/* No wrapping: the option controls shrink instead, so the takeover
+               switch and send button always stay on the same row. */}
+           <div className="flex items-center gap-1 px-3 pb-3 pt-2">
+@@ -983,6 +994,19 @@ export function SessionComposer({
+               {tSession("takeover")}
+             </div>
+             <span className="mx-1 h-5 w-px shrink-0 bg-border" />
++            {showBusyControls && showInterrupt && !showInterruptAction ? (
++              <Button type="button" size="icon" variant="ghost" aria-label={tSession("interrupt")} disabled={interrupting} onClick={onInterrupt}>
++                <Square className="size-3.5" />
++              </Button>
++            ) : null}
++            {openOwner && (
++              <Button type="button" size="sm" variant="outline" onClick={onOpenOwner}
++                title={chinese ? "在连接器所在电脑打开这个会话，再点击停止" : "Open this thread on the host computer, then click Stop"}
++                disabled={interrupting} className="h-8 shrink-0 gap-1 rounded-full px-2 text-xs">
++                {interrupting ? <Loader2 className="size-3.5 animate-spin" /> : <ExternalLink className="size-3.5" />}
++                {ownerLabel}
++              </Button>
++            )}
+             {alternativeDeliveries.length > 0 ? (
+               <DropdownMenu>
+                 <DropdownMenuTrigger asChild>
+@@ -1017,7 +1041,7 @@ export function SessionComposer({
+                 </DropdownMenuContent>
+               </DropdownMenu>
+             ) : null}
+-            <Button
++            {(!openOwner || hasInput || canSubmitCommand || canSubmitMessage) && <Button
+               type="button"
+               size="icon"
+               aria-label={showInterruptAction ? tSession("interrupt") : queueSubmitReady ? tSession("deliveryQueue") : tSession("send")}
+@@ -1034,7 +1058,7 @@ export function SessionComposer({
+               ) : (
+                 <ArrowUp className="size-4" />
+               )}
+-            </Button>
++            </Button>}
+           </div>
+         </div>
+       </div>
+diff --git a/web-next/src/components/task-composer.tsx b/web-next/src/components/task-composer.tsx
+index 013703c9..dc69bc9d 100644
+--- a/web-next/src/components/task-composer.tsx
++++ b/web-next/src/components/task-composer.tsx
+@@ -6,6 +6,8 @@ import { useWorkspacePreparation } from "@/components/session/use-workspace-prep
+ import { RuntimeCreationStatus } from "@/components/session/runtime-creation-status"
+ import { creationConfigurationDefaults } from "@/features/dashboard/runtime-forms"
+ 
++import { TeamBoard } from "./team-board"
++import { defaultPlan, isPlatform, TeamEditor, type Plan } from "./agent-platform"
+ import * as React from "react"
+ import { parsePlanningCommand } from "@/features/planning/commands"
+ import { X, Monitor, ChevronDown, ArrowUp, Loader2, Check } from "lucide-react"
+@@ -137,6 +139,7 @@ export function TaskComposer() {
+   const {
+     modelConfig,
+     runtimes: workspaceRuntimes,
++    openSession,
+     startSessionCreation,
+     creationEditorDraft,
+     discardCreationEditor,
+@@ -251,6 +254,10 @@ export function TaskComposer() {
+   const [selectedAgent, setSelectedAgent] = React.useState(creationEditorDraft?.request.runtimeId ?? agentOptions[0]?.id ?? "")
+   const selectedRuntime = activeRuntimes(runtimeInventory[selectedConnectorId])
+     .find((runtime) => runtime.runtimeId === selectedAgent) ?? null
++  const ap = isPlatform(selectedRuntime?.runtimeType)
++  const [team, setTeam] = React.useState<Plan>(() =>
++    (creationEditorDraft?.request.runtimeOptions?.agentPlatform as Plan | undefined) ?? defaultPlan())
++  const validTeam = !ap || (team.budget > 0 && team.budget <= 100)
+   const selectedRuntimeScope = selectedRuntime
+     ? { runtimeId: selectedRuntime.runtimeId, runtimeType: selectedRuntime.runtimeType }
+     : undefined
+@@ -505,42 +512,41 @@ export function TaskComposer() {
+     CAPABILITY.permissionCatalog,
+     selectedRuntimeScope,
+   )
++  // Refresh only the active catalog. Keep the last good selections on transient failures.
++  const watchModels = selectedRuntime?.runtimeType === "codex" && !!modelCatalog && !catalogsLoading && loadedCatalogScope === catalogScope
++  const watchPermissions = selectedRuntime?.runtimeType === "dsh" && canUsePermissionCatalog
+   React.useEffect(() => {
+-    if (!authSession?.accessToken || !selectedConnectorId || !selectedAgent ||
+-      selectedRuntime?.runtimeType !== "dsh" || !canUsePermissionCatalog) return
+-    let cancelled = false
+-    let pending = false
++    const token = authSession?.accessToken
++    if (!token || !selectedConnectorId || !selectedAgent || !(watchModels || watchPermissions)) return
++    let disposed = false, pending = false
+     const refresh = async () => {
+-      if (pending || document.visibilityState === "hidden") return
++      if (pending || document.hidden) return
+       pending = true
+       try {
+-        const result = await dashboardApi.getConnectorRuntimePermissionCatalog(
+-          authSession.accessToken, selectedConnectorId, selectedAgent,
+-        )
+-        if (!cancelled) setPermissionCatalog((current) =>
+-          current?.runtime === result.catalog.runtime &&
+-          current.revision === result.catalog.revision &&
+-          JSON.stringify(current.permissions) === JSON.stringify(result.catalog.permissions)
+-            ? current : result.catalog,
+-        )
++        if (watchModels) {
++          const { catalog } = await dashboardApi.getConnectorRuntimeModelCatalog(token, selectedConnectorId, selectedAgent)
++          if (!disposed && catalog) setModelCatalog(old => JSON.stringify(old) === JSON.stringify(catalog) ? old : catalog)
++        } else {
++          const { catalog } = await dashboardApi.getConnectorRuntimePermissionCatalog(token, selectedConnectorId, selectedAgent)
++          if (!disposed && catalog) setPermissionCatalog(old => JSON.stringify(old) === JSON.stringify(catalog) ? old : catalog)
++        }
+       } catch {
+-        // Focus and the interval retry without hiding the current options.
++        // Retry on focus or at the next interval.
+       } finally {
+         pending = false
+       }
+     }
+-    const onVisible = () => { if (document.visibilityState === "visible") void refresh() }
+-    void refresh()
+-    window.addEventListener("focus", onVisible)
+-    document.addEventListener("visibilitychange", onVisible)
+-    const timer = window.setInterval(() => { void refresh() }, 5_000)
++    if (watchPermissions) void refresh()
++    const timer = window.setInterval(refresh, watchModels ? 60_000 : 5_000)
++    window.addEventListener("focus", refresh)
++    document.addEventListener("visibilitychange", refresh)
+     return () => {
+-      cancelled = true
+-      window.removeEventListener("focus", onVisible)
+-      document.removeEventListener("visibilitychange", onVisible)
++      disposed = true
+       window.clearInterval(timer)
++      window.removeEventListener("focus", refresh)
++      document.removeEventListener("visibilitychange", refresh)
+     }
+-  }, [authSession?.accessToken, canUsePermissionCatalog, permissionRefreshKey, selectedAgent, selectedConnectorId, selectedRuntime?.runtimeType])
++  }, [authSession?.accessToken, selectedAgent, selectedConnectorId, watchModels, watchPermissions, permissionRefreshKey])
+   const canUseAttachments = capabilityIsUsable(
+     runtimeCapabilities,
+     CAPABILITY.attachment,
+@@ -768,7 +774,7 @@ export function TaskComposer() {
+   const recoveryTargetUnavailable = Boolean(creationEditorDraft && !recoveryTargetChanged && !runtimeInventoryLoading
+     && (selectedConnectorId !== creationEditorDraft.request.connectorId || selectedAgent !== creationEditorDraft.request.runtimeId))
+   const capabilitiesReady = loadedCatalogScope === catalogScope && runtimeCapabilities !== null && selectedRuntime?.status === "running"
+-  const canCreate =
++  const canCreate = validTeam &&
+     capabilitiesReady &&
+     !recoveryTargetUnavailable &&
+     Boolean(authSession?.accessToken && selectedConnector && selectedRuntime && workspace?.path) &&
+@@ -801,6 +807,7 @@ export function TaskComposer() {
+   const showCollapsedBrand = isMobile || sidebarState === "collapsed"
+ 
+   const handleCreate = async () => {
++    if (!validTeam) return
+     const planIntent = parsePlanningCommand(prompt)
+     if (planIntent && planIntent.command !== "submit_task") {
+       if (attachments.length) { toast.error(tPlanning("attachmentTask")); return }
+@@ -915,6 +922,7 @@ export function TaskComposer() {
+         ),
+         title: prompt.trim() || undefined,
+         cwd: project.workspacePath,
++        ...(ap ? { runtimeOptions: {agentPlatform: team} } : {}),
+         ...(selectedRuntime?.runtimeType === "dsh" ? {
+           runtimeOptions: {
+             agentPreset: selectedRuntime.config?.defaultAgentPreset ?? selectedRuntime.defaults?.defaultAgentPreset,
+@@ -945,7 +953,7 @@ export function TaskComposer() {
+           content: useGoal ? goalObjective : planIntent ? planIntent.content ?? "" : usePlanning ? prompt : messageText,
+           ...(useGoal ? { goalIntent: { mode: "goal" as const, operationId: clientMessageId } } : {}),
+           ...(usePlanning ? { planningIntent: { mode: "plan" as const, operationId: clientMessageId } } : {}),
+-          selections, clientMessageId,
++          selections: ap ? {} : selections, clientMessageId,
+         },
+         ...(needsPreparation && preparation.operation ? { preparedWorkspace: { preparationId: preparation.operation.id,
+           expectedRevision: preparation.operation.state.revision, catalogRevision: preparation.operation.state.catalogRevision!, ...(preparation.operation.state.configuration ? { configuration: preparedConfiguration } : {}) } } : {}),
+@@ -1049,6 +1057,7 @@ export function TaskComposer() {
+           <span className="ml-1 inline-block h-[0.9em] w-0.5 translate-y-[0.1em] rounded-full bg-muted-foreground motion-safe:animate-[composer-caret_1s_steps(1,end)_infinite]" aria-hidden="true" />
+         </h1>
+ 
++        {authSession?.accessToken && <TeamBoard key={authSession.userId} owner={authSession.userId} token={authSession.accessToken} connector={selectedConnectorId} runtime={selectedAgent} cwd={workspace?.path} initialGoal={prompt} openSession={openSession} />}
+         <RuntimeCreationStatus />
+         {needsPreparation && preparationNeedsAttention ? (
+           <div className="mb-4">
+@@ -1077,6 +1086,7 @@ export function TaskComposer() {
+             {planningCreation && <Badge variant="outline">{tPlanning("creationIntent")}</Badge>}
+             <AttachmentPreviewList attachments={attachments} onRemove={remove} />
+             {attachmentError ? <p role="alert" className="text-xs text-destructive">{attachmentError}</p> : null}
++            {ap && <TeamEditor plan={team} change={setTeam} owner={selectedConnectorId} />}
+             <Textarea
+               value={prompt}
+               onChange={(event) => setPrompt(event.currentTarget.value)}
+diff --git a/web-next/src/features/dashboard/api.ts b/web-next/src/features/dashboard/api.ts
+index dbe10c7d..f3a45d40 100644
+--- a/web-next/src/features/dashboard/api.ts
++++ b/web-next/src/features/dashboard/api.ts
+@@ -718,10 +718,18 @@ export class DashboardApi {
+     );
+   }
+ 
+-  interruptSession(token: string, sessionId: string): Promise<RpcResponse<unknown>> {
++  openCodexOwner(token: string, sessionId: string, expectedTurnId: string): Promise<void> {
++    return this.client.post<void>(
++      '/sessions/' + encodeURIComponent(sessionId) + '/runtime/open-owner',
++      { expectedTurnId },
++      { token },
++    )
++  }
++
++  interruptSession(token: string, sessionId: string, expectedTurnId?: string): Promise<RpcResponse<unknown>> {
+     return this.client.post<RpcResponse<unknown>>(
+       `/sessions/${encodeURIComponent(sessionId)}/runtime/interrupt`,
+-      {},
++      { expectedTurnId },
+       { token },
+     );
+   }
+@@ -783,6 +791,7 @@ export class DashboardApi {
+       `/sessions/${encodeURIComponent(sessionId)}/runtime/messages`,
+       {
+         content,
++        expectedTurnId: options.expectedTurnId,
+         ...(attachments && attachments.length > 0 ? { attachments } : {}),
+         ...(clientMessageId ? { clientMessageId } : {}),
+         ...(queue ? { queue } : {}),
+@@ -803,6 +812,7 @@ export class DashboardApi {
+       `/sessions/${encodeURIComponent(sessionId)}/runtime/steer`,
+       {
+         content,
++        expectedTurnId: options.expectedTurnId,
+         ...(attachments && attachments.length > 0 ? { attachments } : {}),
+         ...(clientMessageId ? { clientMessageId } : {}),
+       },
+@@ -826,8 +836,8 @@ export class DashboardApi {
+     return this.client.post<SessionQueueState>(`${queuePath(sessionId)}/${encodeURIComponent(messageId)}/retry`, {}, { token });
+   }
+ 
+-  sendSessionQueueItemNow(token: string, sessionId: string, messageId: string): Promise<SessionQueueState> {
+-    return this.client.post<SessionQueueState>(`${queuePath(sessionId)}/${encodeURIComponent(messageId)}/send-now`, {}, { token });
++  sendSessionQueueItemNow(token: string, sessionId: string, messageId: string, expectedTurnId?: string): Promise<SessionQueueState> {
++    return this.client.post<SessionQueueState>(`${queuePath(sessionId)}/${encodeURIComponent(messageId)}/send-now`, { expectedTurnId }, { token });
+   }
+ 
+   resumeSessionQueue(token: string, sessionId: string): Promise<SessionQueueState> {
+diff --git a/web-next/src/features/dashboard/runtime-workflows.ts b/web-next/src/features/dashboard/runtime-workflows.ts
+index e26bb2b4..e9491bbe 100644
+--- a/web-next/src/features/dashboard/runtime-workflows.ts
++++ b/web-next/src/features/dashboard/runtime-workflows.ts
+@@ -1,4 +1,5 @@
+ import type { PlanningCreationIntent } from "@/generated/runtime-workflows/v1_2/creation-request"
++import { createClientId } from "@/lib/id"
+ import { apiClient } from "@/lib/api"
+ import type { InlineAttachmentRef } from "./types"
+ import type { WorkflowView as ProtocolWorkflowView } from "@/generated/runtime-workflows/v1_2/workflow-view"
+@@ -40,5 +41,5 @@ export const workflowApi = {
+       interactionId: interaction.interactionId, requestRevision: interaction.requestRevision, ownerGeneration: interaction.ownerGeneration,
+       responseOperationId: crypto.randomUUID(), actionId, ...(input === undefined ? {} : { input }),
+     }, { token }),
+-  cancel: (token: string, operation: WorkflowView) => apiClient.post<WorkflowView>(`/runtime-workflows/${operation.kind}/${encodeURIComponent(operation.id)}/cancel`, { operationId: crypto.randomUUID() }, { token }),
++  cancel: (token: string, operation: WorkflowView) => apiClient.post<WorkflowView>(`/runtime-workflows/${operation.kind}/${encodeURIComponent(operation.id)}/cancel`, { operationId: createClientId("cancel") }, { token }),
+ }
+diff --git a/web-next/src/features/dashboard/types.ts b/web-next/src/features/dashboard/types.ts
+index 60538854..407021e5 100644
+--- a/web-next/src/features/dashboard/types.ts
++++ b/web-next/src/features/dashboard/types.ts
+@@ -896,6 +896,7 @@ export type InlineAttachmentRef = AttachmentRef & {
+ };
+ 
+ export type MessageSendOptions = {
++  expectedTurnId?: string;
+   attachments?: AttachmentRef[];
+   clientMessageId?: string;
+   /** Only sent when ``session.queue`` is usable and the message must wait. */
+diff --git a/web-next/src/features/message-queue/use-session-queue.ts b/web-next/src/features/message-queue/use-session-queue.ts
+index ced571b2..3b76e991 100644
+--- a/web-next/src/features/message-queue/use-session-queue.ts
++++ b/web-next/src/features/message-queue/use-session-queue.ts
+@@ -13,7 +13,7 @@ type Visit = { sessionId: string; token: string }
+  * The session's server-owned message queue: loaded once per visit, then kept
+  * current from ``runtime.queue.updated`` events and from action responses.
+  */
+-export function useSessionQueue(token: string, sessionId: string, enabled: boolean) {
++export function useSessionQueue(token: string, sessionId: string, enabled: boolean, expectedTurnId?: string) {
+   const visit = React.useRef<Visit>({ token, sessionId })
+   if (visit.current.token !== token || visit.current.sessionId !== sessionId) {
+     visit.current = { token, sessionId }
+@@ -43,7 +43,10 @@ export function useSessionQueue(token: string, sessionId: string, enabled: boole
+   }, [ingest])
+ 
+   React.useEffect(() => {
+-    if (enabled) void refresh()
++    if (!enabled) return
++    void refresh()
++    window.addEventListener("focus", refresh)
++    return () => window.removeEventListener("focus", refresh)
+   }, [enabled, refresh, sessionId, token])
+ 
+   const run = React.useCallback(
+@@ -76,7 +79,7 @@ export function useSessionQueue(token: string, sessionId: string, enabled: boole
+     retry: (messageId: string, failure: string) =>
+       run(messageId, () => dashboardApi.retrySessionQueueItem(token, sessionId, messageId), failure),
+     sendNow: (messageId: string, failure: string) =>
+-      run(messageId, () => dashboardApi.sendSessionQueueItemNow(token, sessionId, messageId), failure),
++      run(messageId, () => dashboardApi.sendSessionQueueItemNow(token, sessionId, messageId, expectedTurnId), failure),
+     edit: (messageId: string, content: string, failure: string) =>
+       run(messageId, () => dashboardApi.updateSessionQueueItem(token, sessionId, messageId, content), failure),
+     resume: (failure: string) => run(null, () => dashboardApi.resumeSessionQueue(token, sessionId), failure),
+diff --git a/web-next/test/session-switch-cache.test.mjs b/web-next/test/session-switch-cache.test.mjs
+index 30fd0fd4..88d016ec 100644
+--- a/web-next/test/session-switch-cache.test.mjs
++++ b/web-next/test/session-switch-cache.test.mjs
+@@ -49,7 +49,7 @@ const stubs = {
+ }
+ const mockHooks = registerHooks({
+   resolve(specifier, context, next) {
+-    if (specifier === "next-intl") return { url: "data:text/javascript,export const useTranslations=()=>globalThis.qaTranslate", shortCircuit: true }
++    if (specifier === "next-intl") return { url: "data:text/javascript,export const useTranslations=()=>globalThis.qaTranslate, useLocale=()=>'zh-CN'", shortCircuit: true }
+     return next(specifier, context)
+   },
+   load(url, context, next) {
+diff --git a/desktop-workbench/renderer/test/runweft-remote.test.mjs b/desktop-workbench/renderer/test/runweft-remote.test.mjs
+new file mode 100644
+index 00000000..50c09610
+--- /dev/null
++++ b/desktop-workbench/renderer/test/runweft-remote.test.mjs
+@@ -0,0 +1,31 @@
++import assert from "node:assert/strict"
++import test from "node:test"
++
++test("external Connector mode never claims a local device and retains the authenticated client", async t => {
++  const saved = process.env.NEXT_PUBLIC_RUNWEFT_REMOTE_CLIENT
++  const previous = globalThis.window
++  t.after(() => {
++    if (saved === undefined) delete process.env.NEXT_PUBLIC_RUNWEFT_REMOTE_CLIENT
++    else process.env.NEXT_PUBLIC_RUNWEFT_REMOTE_CLIENT = saved
++    if (previous === undefined) delete globalThis.window
++    else globalThis.window = previous
++  })
++  const localKeys = ["ownership", "environment", "connector", "device", "onboarding"]
++  for (let mask = 0; mask < 32; mask++) {
++    const native = { auth: {}, window: {}, notifications: {} }
++    for (const [index, key] of localKeys.entries()) {
++      if (mask & (1 << index)) native[key] = {}
++    }
++    const api = await import("../src/features/desktop/bridge.ts?case=" + mask)
++    globalThis.window = { desktopWorkbench: native }
++    process.env.NEXT_PUBLIC_RUNWEFT_REMOTE_CLIENT = "1"
++    const client = api.getDesktopWorkbenchBridge()
++    assert.equal(api.getDesktopWorkbenchBridge(), client)
++    for (const key of localKeys) assert.equal(client[key], undefined)
++    for (const key of ["auth", "window", "notifications"]) assert.equal(client[key], native[key])
++    assert.equal(api.hasDesktopConnectorBridge(), false)
++    process.env.NEXT_PUBLIC_RUNWEFT_REMOTE_CLIENT = "0"
++    assert.equal(api.getDesktopWorkbenchBridge(), native)
++    assert.equal(api.hasDesktopConnectorBridge(), Boolean(native.connector && native.device))
++  }
++})

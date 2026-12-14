@@ -18,22 +18,27 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          path: upstream
           repository: anywhere-labs/Agents-Anywhere
           ref: 98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Build the pinned Web workbench
-        working-directory: web-next
+      - run: python3 scripts/prepare-workbench.py upstream
+      - name: Build the RunWeft Web workbench
+        working-directory: upstream/web-next
         env:
           NEXT_OUTPUT: export
           NEXT_TELEMETRY_DISABLED: '1'
         run: |
           npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
-          npm run build
+          npm run build -- --webpack
           test -f out/bootstrap/index.html
-      - run: tar -czf workbench.tar.gz LICENSE NOTICE web-next/out
+      - run: tar -czf workbench.tar.gz -C upstream LICENSE NOTICE web-next/out
       - uses: actions/upload-artifact@v4
         with:
           name: workbench
