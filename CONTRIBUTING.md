@@ -6,7 +6,7 @@
 
 - Go 版本见 `go.mod`（≥ 1.26），Node.js 24（客户端属性测试直接运行 TypeScript）
 - Connector 需要 Python ≥ 3.12 与 [uv](https://docs.astral.sh/uv/)
-- 本地运行服务需要 MySQL；Redis 和 RabbitMQ 为可选依赖
+- Docker Compose 默认启动 Go、MySQL、Redis、RabbitMQ。直接运行 Go 需要 MySQL，Redis 与 RabbitMQ 由连接参数控制。
 - 启动方式见 [README](README.md)，完整验收流程见 [部署手册](docs/backend/d01-d09.md)
 
 ## 常用命令

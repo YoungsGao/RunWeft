@@ -1,6 +1,6 @@
 # 零基础部署教程 · 让后端跑得住
 
-> 本文记录 D01–D09 实验环境和当时的验证结果。当前单实例部署见[私网工作台指南](../deployment/private.md)。默认 Compose 仅启动 MySQL 和 Go。复现实验中的 Redis 场景时，需显式叠加 `-f compose.yaml -f compose.redis.yaml`，并为 `scripts/lab/verify.py` 添加 `--expect-redis`。
+> D01–D09 记录了各项实验采用的环境。当前 [Compose 部署](../deployment/source.md) 默认运行 Go、MySQL、Redis 和 RabbitMQ。历史测试结果只对应各自记录的配置。
 
 前面的章节讲手机请求如何经过 Go、MySQL 和 Connector。这章讲如何把同一套程序放进可重复启动的环境，以及出了问题怎样找到原因。部署参数和验证记录见[技术手册](../backend/d01-d09.md)。
 

@@ -108,7 +108,7 @@ def linux(args: argparse.Namespace, work: Path) -> None:
     bundle.mkdir()
     rights(bundle, args.upstream)
     go_licenses(binary, bundle / "LICENSES/go-dependencies")
-    for path in ("compose.yaml", "compose.https.yaml", "compose.redis.yaml", "compose.mq.yaml", "deploy/Caddyfile", "scripts/lab/init-secrets.py"):
+    for path in ("compose.yaml", "compose.https.yaml", "deploy/Caddyfile", "scripts/lab/init-secrets.py"):
         target = bundle / path
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / path, target)

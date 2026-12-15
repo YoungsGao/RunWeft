@@ -4,51 +4,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      optional_services:
-        description: Run the additional Redis and RabbitMQ integration tests
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 jobs:
   go:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    services:
-      mysql:
-        image: mysql:8.4.8@sha256:2952e3be7807f06fc18de50b3ea1a632d5c70d63482ff7d7376fe3aa8999babf
-        env:
-          MYSQL_ROOT_PASSWORD: aa-ci-mysql-test-only
-          MYSQL_ROOT_HOST: "%"
-        ports: ['3306:3306']
-        options: >-
-          --health-cmd="mysqladmin ping --host=127.0.0.1 --silent"
-          --health-interval=5s --health-timeout=3s --health-retries=30
-    env:
-      GIN_MODE: release
-      AA_TEST_MYSQL_DSN: root:aa-ci-mysql-test-only@tcp(127.0.0.1:3306)/
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - run: test -z "$(gofmt -l cmd internal)"
-      - run: go vet ./...
-      - run: go test -race -count=1 ./...
-      - name: Install CodeBuddy desktop dependencies
-        working-directory: integrations/codebuddy-desktop
-        run: npm ci
-      - run: npm test
-      - run: npm run test:client
-
-  optional-services:
-    if: github.event_name == 'workflow_dispatch' && inputs.optional_services
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -86,9 +47,19 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - run: go test -race -count=1 ./internal/server ./internal/devicechannel
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: test -z "$(gofmt -l cmd internal)"
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
         env:
           AA_TEST_RABBIT_RESTART_CONTAINER: ${{ job.services.rabbitmq.id }}
+      - name: Install CodeBuddy desktop dependencies
+        working-directory: integrations/codebuddy-desktop
+        run: npm ci
+      - run: npm test
+      - run: npm run test:client
 
   deploy:
     runs-on: ubuntu-24.04
@@ -113,10 +84,9 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_*.py'
       - run: |
           python scripts/lab/init-secrets.py
-          test "$(docker compose config --services | sort | xargs)" = "mysql server"
-          docker compose -f compose.yaml -f compose.redis.yaml -f compose.mq.yaml config --quiet
+          test "$(docker compose config --services | sort | xargs)" = "mysql rabbitmq redis server"
           docker compose -p aa-ci -f compose.yaml -f compose.https.yaml config --quiet
-          docker compose -p aa-ci -f compose.yaml -f compose.https.yaml up --build -d --wait --wait-timeout 150
+          docker compose -p aa-ci -f compose.yaml -f compose.https.yaml up --build -d --wait --wait-timeout 180
       - name: HTTPS, WebSocket keepalives and frozen JSON Schema
         run: |
           caddy=$(docker compose -p aa-ci -f compose.yaml -f compose.https.yaml ps -q caddy)
@@ -128,6 +98,11 @@ jobs:
           python scripts/lab/verify.py seed --origin https://localhost --ca "$RUNNER_TEMP/aa-root.crt" \
             --state "$RUNNER_TEMP/aa-fixture.json" --setup-file .secrets/setup_token \
             --contracts frozen/contracts --keepalive --edge-limit
+      - name: Verify the server consumes background jobs
+        run: |
+          docker compose -p aa-ci -f compose.yaml -f compose.https.yaml exec -T rabbitmq \
+            rabbitmqctl -q list_queues name consumers | \
+            awk '$1 == "agents-anywhere.jobs.v1" && $2 > 0 { found=1 } END { exit !found }'
       - name: Restore to a new Compose project and verify saved attachment and binding
         run: |
           mkdir -m 700 "$RUNNER_TEMP/connector-data" "$RUNNER_TEMP/dsh-data"
@@ -140,10 +115,10 @@ jobs:
             --connector "$RUNNER_TEMP/restored-connector" --dsh "$RUNNER_TEMP/restored-dsh"
           cmp "$RUNNER_TEMP/connector-data/sync-state.json" "$RUNNER_TEMP/restored-connector/sync-state.json"
           cmp "$RUNNER_TEMP/dsh-data/state.json" "$RUNNER_TEMP/restored-dsh/state.json"
-          docker compose -p aa-restore up -d --wait --wait-timeout 140
+          docker compose -p aa-restore up -d --wait --wait-timeout 180
           python scripts/lab/verify.py check --origin "$AA_PUBLIC_ORIGIN" \
             --state "$RUNNER_TEMP/aa-fixture.json" --contracts frozen/contracts
-          docker compose -p aa-restore up -d --force-recreate --wait --wait-timeout 140 mysql server
+          docker compose -p aa-restore up -d --force-recreate --wait --wait-timeout 180 mysql redis rabbitmq server
           python scripts/lab/verify.py check --origin "$AA_PUBLIC_ORIGIN" \
             --state "$RUNNER_TEMP/aa-fixture.json" --contracts frozen/contracts
       - if: failure()

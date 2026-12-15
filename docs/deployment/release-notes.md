@@ -7,9 +7,7 @@
 
 ## 服务依赖
 
-默认 Compose 运行 Go 和 MySQL。原来依赖 Redis 的部署在升级前需显式保留连接配置。Redis 和 RabbitMQ 的覆盖文件分别为 `compose.redis.yaml` 和 `compose.mq.yaml`。详见[可选服务与恢复](https://github.com/YoungsGao/RunWeft/blob/main/docs/deployment/private.md#可选服务)。
-
-从当前源码构建的 Linux 包使用 `runweft.sh` 时，可在调用脚本前设置环境变量 `RUNWEFT_REDIS=1` 或 `RUNWEFT_RABBITMQ=1` 加载对应文件。后者需先执行 `python3 scripts/lab/init-secrets.py --rabbitmq`。日常维护要使用相同的开关。
+Linux Compose 包默认启动 Go、MySQL、Redis 和 RabbitMQ。首次安装自动创建凭据。已有部署请保留原密钥和数据卷，升级前按[源码部署说明](https://github.com/YoungsGao/RunWeft/blob/main/docs/deployment/source.md#升级已有部署)补齐凭据。
 
 ## 在新服务器和新电脑部署
 

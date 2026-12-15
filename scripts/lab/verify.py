@@ -104,7 +104,7 @@ def prove(api, state, args):
     ready = api.call("GET", "/health/ready")
     assert live["status"] == "ok" and ready["status"] == "ready"
     assert ready["checks"]["database"]["status"] == "ok"
-    assert ready["checks"]["redis"]["status"] == ("ok" if args.expect_redis else "not_configured")
+    assert ready["checks"]["redis"]["status"] == "ok"
     token = api.call("POST", "/auth/login", value=state["credentials"])["accessToken"]
     connector, session, file_id = (state[name] for name in ("connectorId", "sessionId", "fileId"))
     auth = {"Authorization": f"Connector {connector}:{state['connectorToken']}"}
@@ -153,7 +153,6 @@ def main():
     parser.add_argument("--ca", type=Path)
     parser.add_argument("--keepalive", action="store_true")
     parser.add_argument("--edge-limit", action="store_true")
-    parser.add_argument("--expect-redis", action="store_true", help="Require Redis on an explicitly enabled deployment")
     args = parser.parse_args()
     if args.action == "seed" and not args.setup_file:
         parser.error("seed requires --setup-file")
