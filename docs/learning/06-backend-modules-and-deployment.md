@@ -2,7 +2,7 @@
 
 你在手机上给工作电脑发了“读 README，总结启动步骤”。Codex 正在处理。你又附上一张安装报错截图，让它**接下来**看看 Windows 上的问题。截图很快能预览，第二条消息却显示“已排队”。随后手机断网了。
 
-**这时有两件事分别在等。** 一件是等 Codex 空闲，好把第二条消息送过去。另一件是等 Go 的后台程序把截图缩小，好让手机下次更快打开。两件事可以同时推进。明白谁在等谁，就能解释这个项目为什么同时用 MySQL、Redis 和可选的 RabbitMQ。
+**这时有两件事分别在等。** 一件是等 Codex 空闲，好把第二条消息送过去。另一件是等 Go 的后台程序把截图缩小，好让手机下次更快打开。两件事可以同时推进。明白谁在等谁，就能解释这个项目为什么同时用 MySQL、Redis 和RabbitMQ。
 
 下文用 `sess_readme` 表示这段会话，`conn_work` 表示工作电脑的 Connector，`rti_work` 表示电脑上的一个 Codex 实例，`msg_win` 表示手机第二次发送的消息。它们都是示例 ID。所有以 `/sessions`、`/connectors` 开头的示例 HTTP 地址都省略了公共前缀 `/api/v2`。代码使用仓库中的实现，分开的代码块各自注明来源。
 
@@ -29,11 +29,11 @@ flowchart LR
     B <--> DB
     A <--> Files["共享附件目录（上传的文件字节）"]
     B <--> Files
-    A -. 发布作业 ID .-> MQ["可选 RabbitMQ"]
+    A -. 发布作业 ID .-> MQ["RabbitMQ"]
     MQ -. 投递作业 ID .-> B
 ```
 
-**图上 A 和 B 是同一套 Go 程序的两个运行实例。** 比如手机这次 HTTP 请求落到 A，工作电脑此前建立的长连接落到 B。手机断网时，断开的是手机那条线。B 和 Connector 之间的设备连接可以继续工作。图中画了一次 A 发布、B 消费的任务。两项工作也可以由同一个 Go 进程承担。仓库的基础 Compose 启动一个 `server`、一个 MySQL 和一个 Redis。Caddy 和 RabbitMQ 分别由额外的配置文件加入。[基础服务配置](../../compose.yaml#L1) · [HTTPS 入口](../../compose.https.yaml#L11) · [异步作业配置](../../compose.mq.yaml#L1)
+**图上 A 和 B 是同一套 Go 程序的两个运行实例。** 比如手机这次 HTTP 请求落到 A，工作电脑此前建立的长连接落到 B。手机断网时，断开的是手机那条线。B 和 Connector 之间的设备连接可以继续工作。图中画了一次 A 发布、B 消费的任务。两项工作也可以由同一个 Go 进程承担。仓库的基础 Compose 启动 Go、MySQL、Redis 和 RabbitMQ。Caddy 由 HTTPS 配置文件加入。[基础服务配置](../../compose.yaml#L1) · [HTTPS 入口](../../compose.https.yaml#L11) · [异步作业配置](../../compose.yaml#L29)
 
 | 组件 | 用这个例子理解它保存或传递的内容 | 要回答的问题 |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ flowchart LR
 | Redis | `conn_work` 目前归哪个 Go、属于哪次连接，以及副本之间的即时通知 | A 怎样找到 B？新设备连接出现后，旧回包还算数吗？ |
 | MySQL | 会话和 Timeline、消息回执、排队内容、附件元数据、后台作业状态 | 手机回来时，哪些事实已经提交、还可以查询？ |
 | Go 的附件目录 | 截图上传后的原始字节，以服务生成的文件 ID 存取 | 知道文件 ID 后，去哪里取到那张图？ |
-| RabbitMQ（可选） | 如“处理这个作业 ID”的消息 | 怎样通知 Go 后台处理缩图或用量汇总？ |
+| RabbitMQ | 如“处理这个作业 ID”的消息 | 怎样通知 Go 后台处理缩图或用量汇总？ |
 | 工作电脑 | 项目中的 README、原生会话、正在执行的命令与终端 | 实际打开了哪个文件？命令的退出码是多少？ |
 
 这里先分清两个“服务”。**Go Server** 接 HTTP、保存数据、转发请求。**Connector** 跑在工作电脑上，既可以请求 Codex 执行一轮对话，也可以自己读文件、启动 Shell。比如“让 Agent 总结 README”走 Codex 回合，“在文件浏览器打开 README”走 Connector 的文件接口。两种操作可能读到同一份文件，手机看到的结果和后续该查的记录却各有自己的入口。[设备本地操作分流](https://github.com/anywhere-labs/Agents-Anywhere/blob/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008/connector/connector/server/local_rpc.py#L50) · [会话消息派发](../../internal/server/queue.go#L339)
@@ -894,18 +894,11 @@ ports:
   - "127.0.0.1:${AA_PORT:-8080}:8080"
 ```
 
-第一处告诉 Go 把文件写去哪个目录。第二处把这个目录接到名叫 `files-data` 的**卷**，即容器重新创建后还能接回来的存储空间。数据库另有 `mysql-data` 卷。最后一行从左到右是“宿主机监听地址、宿主机端口、容器端口”。基础配置默认只能在宿主机本机访问 `127.0.0.1:8080`。直接在手机输入这个地址，手机访问的是手机自己。HTTPS 配置改由 Caddy 暴露 80/443，将请求和 WebSocket 转到 Go。工作电脑上的 Connector 主动联系这个可达入口。[文件目录、卷和端口](../../compose.yaml#L38) · [HTTPS 对外端口](../../compose.https.yaml#L9) · [代理转发](../../deploy/Caddyfile#L14)
+第一处告诉 Go 把文件写去哪个目录。第二处把这个目录接到名叫 `files-data` 的**卷**，即容器重新创建后还能接回来的存储空间。数据库另有 `mysql-data` 卷。最后一行从左到右是“宿主机监听地址、宿主机端口、容器端口”。基础配置默认只能在宿主机本机访问 `127.0.0.1:8080`。直接在手机输入这个地址，手机访问的是手机自己。HTTPS 配置改由 Caddy 暴露 80/443，将请求和 WebSocket 转到 Go。工作电脑上的 Connector 主动联系这个可达入口。[文件目录、卷和端口](../../compose.yaml#L63) · [HTTPS 对外端口](../../compose.https.yaml#L9) · [代理转发](../../deploy/Caddyfile#L14)
 
 **用两份 Go 提供同一个服务，需要共享什么？** 两个副本应使用同一业务 MySQL、同一 Redis 协调范围、同一套应用密钥，并能读写同一个附件存储。否则有可能 A 刚把 `file_pic` 的记录写进共享数据库，B 就查得到这行、却在自己机器的磁盘找不到原图。启用 MQ 时，两份 Go 也应使用同一个作业队列环境（同一 RabbitMQ vhost，即同一逻辑空间）。终端 relay 另外有第 5 节的同副本汇合要求。基础 Compose 给的是单副本布局，上述条件是从跨实例路径推导部署时要满足的条件。[创建 Redis 共享范围](../../internal/server/server.go#L130) · [附件按 ID 开文件](../../internal/server/attachments.go#L393) · [项目的数据存储说明](../backend/d01-d09.md) · [MQ 多实例配置说明](../backend/e01-e02.md)
 
-**两个动手层次。** 只想验证部署图，在仓库根目录运行前两条就够了。`config --services` 展开配置并列出服务名，不启动容器。
-
-```powershell
-docker compose -f compose.yaml config --services
-docker compose -f compose.yaml -f compose.mq.yaml config --services
-```
-
-第一条对应 `mysql`、`redis`、`server`，第二条额外包含 `rabbitmq`。HTTPS 用 `compose.https.yaml`，由 `AA_DOMAIN` 和 `AA_PUBLIC_ORIGIN` 指定对外地址。准备好冻结版 Web 静态导出后，可用 `compose.web.yaml` 把它挂进 Go 服务。[MQ 配置中给 Go 增加的环境变量](../../compose.mq.yaml#L23) · [Web 静态目录的挂载](../../compose.web.yaml#L1)
+在仓库根目录执行 `docker compose config --services` 可以查看服务列表，不会启动容器。默认包含 `mysql`、`redis`、`rabbitmq`、`server`。HTTPS 用 `compose.https.yaml`，由 `AA_DOMAIN` 和 `AA_PUBLIC_ORIGIN` 指定对外地址。准备好冻结版 Web 静态导出后，可用 `compose.web.yaml` 把它挂进 Go 服务。[MQ 配置中给 Go 增加的环境变量](../../compose.yaml#L74) · [Web 静态目录的挂载](../../compose.web.yaml#L1)
 
 想在**独立本机练习环境**启动含 MQ 的版本时，可在能运行 Linux 容器的 Docker 环境中按下列方式操作。示例用专门的 Compose 项目名、镜像标签和本机端口 `18086`。假设该端口可用。首次运行前需能构建镜像或拉取所需镜像。
 
@@ -913,14 +906,14 @@ docker compose -f compose.yaml -f compose.mq.yaml config --services
 $env:AA_PORT = '18086'
 $env:AA_SECRET_DIR = '.secrets/lesson06'
 $env:AA_SERVER_IMAGE = 'runweft:lesson06'
-python scripts/lab/init-secrets.py --directory $env:AA_SECRET_DIR --rabbitmq
-docker compose -p aa-lesson06 -f compose.yaml -f compose.mq.yaml up --build -d --wait
-docker compose -p aa-lesson06 -f compose.yaml -f compose.mq.yaml ps
+python scripts/lab/init-secrets.py --directory $env:AA_SECRET_DIR
+docker compose -p aa-lesson06 -f compose.yaml up --build -d --wait
+docker compose -p aa-lesson06 -f compose.yaml ps
 Invoke-RestMethod http://127.0.0.1:18086/api/v2/health/live
 Invoke-RestMethod http://127.0.0.1:18086/api/v2/health/ready
 ```
 
-脚本在指定目录生成数据库、应用和 MQ 凭据。Compose 把它们作为文件挂入容器。`AA_SECRET_FILE` 这类配置给 Go 的是文件位置。`up --wait` 等服务进入就绪或运行状态，`ps` 看当前容器。收工时可用相同的项目名和两个 `-f` 参数执行 `stop`。后续复用这个练习项目时也沿用原凭据目录和配置。[初始化凭据的脚本](../../scripts/lab/init-secrets.py#L22) · [Go 读取值或文件的逻辑](../../cmd/agents-server/environment.go#L16)
+脚本在指定目录生成数据库、应用和 MQ 凭据。Compose 把它们作为文件挂入容器。`AA_SECRET_FILE` 这类配置给 Go 的是文件位置。`up --wait` 等服务进入就绪或运行状态，`ps` 看当前容器。收工时可用相同的项目名和配置文件执行 `stop`。后续复用这个练习项目时也沿用原凭据目录和配置。[初始化凭据的脚本](../../scripts/lab/init-secrets.py#L22) · [Go 读取值或文件的逻辑](../../cmd/agents-server/environment.go#L16)
 
 **两个 Go 同时启动，谁负责建表？** 程序启动会执行迁移，即按版本把数据库表结构补到这版程序需要的样子。两个副本连的是同一业务库，这里还要解决一个并发问题。
 

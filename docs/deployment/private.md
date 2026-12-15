@@ -1,10 +1,10 @@
-# 从源码部署私人工作台
+# 私网部署示例 · Tailscale 与 Windows 工作站
 
-这份指南适用于当前 main 分支。示例使用一台 Linux 服务器、一台 Windows 执行端和手机浏览器。只用一台电脑可直接走 [本机快速启动](../../README.md#启动-go-后端)。已有数据请先读[升级与恢复](#升级与恢复)。
+通用安装见[源码部署](source.md)。这里给出一种私网接入方案。示例使用一台 Linux 服务器、一台 Windows 执行端和手机浏览器。只用一台电脑可直接走 [本机快速启动](../../README.md#启动-go-后端)。已有数据请先读[升级与恢复](#升级与恢复)。
 
 | 位置 | 启动哪些程序 | 连接到哪里 |
 | --- | --- | --- |
-| 服务器 | Docker Compose 中的 Go 服务和 MySQL 8.4，Go 同时提供 Web 静态文件 | 只在服务器回环地址 `127.0.0.1:18090` 发布 HTTP |
+| 服务器 | Docker Compose 中的 Go 服务、MySQL 8.4、Redis 和 RabbitMQ，Go 同时提供 Web 静态文件 | 只在服务器回环地址 `127.0.0.1:18090` 发布 HTTP |
 | 手机 | Tailscale 和浏览器 | Tailscale Serve 给出的完整 HTTPS 地址 |
 | 工作电脑 | Connector、实际使用的 Agent 和项目。可选桌面客户端 | 直接使用同一 HTTPS 地址，或按 [Windows 方案](../runweft-workstation.md) 通过 SSH 使用 `http://127.0.0.1:18091` |
 
@@ -12,26 +12,7 @@
 
 ## 1. 准备 Web
 
-服务器需要 Git、Python 3.12+、Docker Engine 和 Compose v2.24.4+，当前用户应能运行 `docker version` 和 `docker compose version`。构建 Web 的机器还需要 Python 3.13 和 Node.js 24。下面使用 Bash，从空目录开始。也可按 [PowerShell 构建指南](../../integrations/agents-anywhere/README.md) 在另一台机器构建，再将完整的 `out/` 上传到服务器的独立目录。
-
-~~~bash
-set -e
-git clone https://github.com/YoungsGao/RunWeft.git
-cd RunWeft
-git rev-parse HEAD
-git clone --no-checkout https://github.com/anywhere-labs/Agents-Anywhere.git ../Agents-Anywhere
-git -C ../Agents-Anywhere checkout --detach 98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008
-python3 scripts/prepare-workbench.py ../Agents-Anywhere
-(
-  cd ../Agents-Anywhere/web-next
-  npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
-  NEXT_OUTPUT=export npm run build -- --webpack
-  npm test
-)
-test -s ../Agents-Anywhere/web-next/out/index.html
-~~~
-
-记录 RunWeft 提交号。后端、补丁和 Connector 应取自同一提交。升级时从干净的上游快照重新构建。不要把带有个人修改的目录作为补丁目标。
+先按[通用部署步骤](source.md#构建工作台)生成静态文件，在服务器进入 RunWeft 根目录。下文使用 Bash，假设构建产物位于相邻的 `../Agents-Anywhere/web-next/out`。从其他机器上传的产物请使用实际路径。
 
 ## 2. 限制访问范围
 
@@ -72,7 +53,7 @@ dc ps
 curl -fsS http://127.0.0.1:18090/api/v2/health/ready
 ~~~
 
-`dc` 仅在当前 shell 生效。后续维护使用相同的项目名、配置文件和环境变量。默认只有 `mysql` 和 `server`。预期顶层状态为 `ready`，数据库为 `ok`，Redis 为 `not_configured`。这一步只验证服务，接下来还要验证页面和实际设备。
+`dc` 仅在当前 shell 生效。后续维护使用相同的项目名、配置文件和环境变量。默认包含 `mysql`、`redis`、`rabbitmq` 和 `server`，应全部健康。预期顶层状态为 `ready`，数据库与 Redis 为 `ok`。RabbitMQ 消费状态需[单独检查](source.md#检查服务)。这一步只验证服务，接下来还要验证页面和实际设备。
 
 1. 在手机连上 Tailscale 后用浏览器打开完整 HTTPS 地址。首页应出现初始化或登录页面。手机的 127.0.0.1 指向手机自身。
 2. 空库首次启动后 30 分钟内，在受信任的终端私下读取 `.secrets/setup_token`，在初始化页面创建管理员邮箱和密码。过期且库仍为空时可执行 `dc restart server` 后重试。已初始化的库使用原账号登录。Tailscale 身份与工作台账号分别管理。
@@ -80,26 +61,9 @@ curl -fsS http://127.0.0.1:18090/api/v2/health/ready
 4. 在设备页确认在线，添加执行端实际存在的项目目录，检查 Agent 登录和模型。用测试目录发送“只读列出项目顶层文件”，确认手机和电脑看到同一条结果。然后试一次[执行与复核](../team-orchestration.md)，需要审批时进入子会话核对操作。
 5. 电脑休眠后仍可从服务器查看已同步记录。需要继续执行时，让对应电脑恢复联网并启动执行端。刷新手机页面，核对设备、回合和投递记录，再决定是否重试。
 
-## 可选服务
-
-| 组件 | 何时使用 | 启用条件 |
-| --- | --- | --- |
-| MySQL 和附件卷 | 每个部署 | 数据库保存状态与回执，文件卷保存附件内容，两者一起备份 |
-| [Redis](../../compose.redis.yaml) | 多个 Go 实例之间协调设备租约、转发 RPC 和事件 | 额外加载 `-f compose.redis.yaml`，或为所有实例配置共享的 `AA_REDIS_URL`。启用后就绪检查会探测它 |
-| [RabbitMQ](../../compose.mq.yaml) | 将用量统计与附件缩略图交给异步任务 | 仅在计划启用时运行 `python3 scripts/lab/init-secrets.py --rabbitmq` 并加载 `-f compose.mq.yaml`。见[任务与恢复说明](../backend/e01-e02.md) |
-
-基础文件不会把宿主机的 `AA_REDIS_URL` 自动传入容器。连接已有 Redis 时自行添加只设置 server 环境的覆盖文件。多实例还需协调附件存储、应用密钥及终端 relay 路由。仅启动 Redis 无法完成整体扩容。
-
-下面只解析配置。可选文件可分别叠加，不需要同时启用。常规 GitHub 推送和 PR 也只检查这两份配置。真实中间件集成测试在 Actions → Deployment and protocol quality → Run workflow 勾选 `optional_services` 时运行。
-
-~~~bash
-dc -f compose.redis.yaml config --services
-dc -f compose.mq.yaml config --services
-~~~
-
 ## 升级与恢复
 
-- 记录当前提交、Compose 项目名和所有覆盖文件、MySQL 版本和卷映射。若原部署依赖 Redis，升级前显式保留原连接设置与覆盖文件。默认文件的变化不会停止已存在的独立容器。不要对共享服务器执行批量清理。
+- 记录当前提交、Compose 项目名和所有覆盖文件、MySQL 版本和卷映射。按[升级说明](source.md#升级已有部署)补齐 RabbitMQ 凭据，移除原来的 Redis 和 RabbitMQ 叠加参数。使用外部实例时先核对连接目标。不要对共享服务器执行批量清理。
 - 先停止新任务，核对模型执行、审批和未确认投递。备份 MySQL、附件、原应用密钥、部署配置及本机配对文件。仓库默认镜像版本见 [compose.yaml](../../compose.yaml)，已有较新 MySQL 的数据卷请沿用兼容版本，避免降级。
 - 下例只适用于上文的标准 Compose 目录和项目。备份会短暂停止正在运行的 Go 服务，完成后尝试恢复。使用外部数据库、自定义 socket 或绑定目录时按实际存储设计另做备份，并核对还原。密钥须单独安全保存。
 

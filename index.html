@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#143831">
   <meta name="description" content="用手机或浏览器继续工作电脑上的编程 Agent 会话。在多台设备上编排 Agent，分配角色、模型和项目，汇总执行结果。">
   <meta property="og:title" content="续栈 RunWeft · 在手机上继续工作电脑的 Agent 会话">
-  <meta property="og:description" content="跟随一次消息派发，了解设备配对、运行时适配、Timeline 补读和桌面续聊。">
+  <meta property="og:description" content="在同一工作台管理多台电脑上的编程 Agent，跨设备续聊、处理审批、安排并行任务与复核。">
   <title>续栈 RunWeft · 远程 Agent 会话</title>
   <link rel="icon" href="./docs/prd/favicon.svg">
   <link rel="stylesheet" href="./docs/portfolio.css">
@@ -31,10 +31,10 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="title">
       <div class="pitch">
-        <p class="kind">续栈 RunWeft / 自托管 Agent 会话服务</p>
+        <p class="kind">续栈 RunWeft / 自托管编程 Agent 工作台</p>
         <h1 id="title">离开工位，<br>接着聊。</h1>
-        <p class="lead">用手机查看电脑上的编程会话，处理审批，接着发消息。也可以让多台电脑上的 Agent 分工协作，按依赖交接结果。</p>
-        <div class="actions"><a class="button" href="https://github.com/YoungsGao/RunWeft/blob/main/docs/deployment/private.md">部署 RunWeft ↗</a><a href="#demo">任务回放 ↓</a></div>
+        <p class="lead">把多台电脑上的 Codex、Claude 和其他编程 Agent 放在同一个工作台。用手机接着发消息、处理审批，或让多个 Agent 分工完成一个任务。</p>
+        <div class="actions"><a class="button" href="https://github.com/YoungsGao/RunWeft/blob/main/docs/deployment/source.md">部署 RunWeft ↗</a><a href="#demo">任务回放 ↓</a></div>
       </div>
       <figure class="map" aria-labelledby="map-title">
         <figcaption id="map-title">一次远程会话的连接路径</figcaption>
@@ -47,31 +47,31 @@
     </section>
 
     <section id="system" class="section wrap" aria-labelledby="flow-title">
-      <header class="section-head"><h2 id="flow-title">一条消息如何往返</h2><a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/s08-s13.md">会话协议 ↗</a></header>
+      <header class="section-head"><h2 id="flow-title">从发出任务到查看结果</h2><a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/s08-s13.md">会话协议 ↗</a></header>
       <ol class="flow" id="capabilities">
-        <li><h3>读取会话</h3><p>手机通过 Tailscale 私网 HTTPS 打开工作台，用与电脑相同的账号登录。客户端先读取会话快照和事件游标，再领取一次性票据订阅实时更新。</p></li>
-        <li><h3>登记与派发</h3><p>用户发送带 <code>clientMessageId</code> 的请求。Go 核对账号、设备与会话，在 MySQL 登记操作回执，然后通过设备通道交给工作电脑。忙碌会话可按策略排队。</p></li>
-        <li><h3>执行与审批</h3><p>Connector 根据实例和原生会话 ID 选择适配器。本机 Runtime 运行工具并报告能力，支持远程审批的会话可以将用户选择送回原请求。</p></li>
-        <li><h3>更新屏幕</h3><p>Connector 将回复、工具调用和回合状态转换为事件。服务端提交 Timeline 后通知订阅者，客户端按条目 ID 与修订号更新正在生成的回复。</p></li>
+        <li><h3>选择会话</h3><p>在浏览器或桌面工作台登录，按设备和项目查找任务。打开已有会话，就能看到已同步的消息、工具调用和执行进度。</p></li>
+        <li><h3>发送任务</h3><p>选择目标电脑、项目和 Agent。每条消息都有唯一标识 <code>clientMessageId</code>，方便断线后核对投递结果。Agent 正忙时，后续消息可以排队。</p></li>
+        <li><h3>确认操作</h3><p>Agent 使用工作电脑上的项目、工具和权限。遇到需要确认的操作，支持远程审批的会话会把请求发到工作台，供你批准或拒绝。</p></li>
+        <li><h3>查看结果</h3><p>回复和工具输出随执行进度更新。切换设备或刷新页面后，工作台会补齐错过的记录，你可以在同一会话中继续追问。</p></li>
       </ol>
-      <p class="note">同一套账号与设备归属检查也用于项目管理、文件与附件、终端转发、计划与目标、模型渠道、分享和管理统计。<a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/s14-s24.md">查看接口与实现 ↗</a></p>
+      <p class="note">你还可以管理项目和附件、打开远程终端、设置计划或分享会话。可用操作由账号权限和当前设备的能力决定。<a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/s14-s24.md">查看接口与实现 ↗</a></p>
     </section>
 
     <section id="connector" class="band" aria-labelledby="connector-title"><div class="wrap split">
       <header><p class="kind">工作电脑 / Python 3.12+</p><h2 id="connector-title">Connector<br>在工作电脑上执行任务</h2>
-        <p>用六位码配对电脑。按需启动方案下，打开 Agents Anywhere 才会建立 SSH 隧道并启动 Connector。关掉窗口后仍可从手机操作，注销后需重新打开。</p>
+        <p>在项目所在的电脑运行 Connector，用六位配对码把设备添加到账号。连接后，工作台可以调用这台电脑上已配置的 Agent，使用原有目录和开发环境。</p>
         <a href="https://github.com/YoungsGao/RunWeft/blob/main/connector/README.md">配对与运行指南 ↗</a>
       </header>
       <dl class="adapters">
         <dt>Codex 与 Claude</dt><dd>接管 Codex 会话后，可在投递记录中区分排队、已执行和结果未知。原窗口控制的回合可能需要回到电脑上停止。受支持的 Claude Desktop 版本可向原 Code 窗口续发消息并处理审批。</dd>
-        <dt>DSH、Pi 与 ACP</dt><dd>DSH 接入本机 Bridge。Pi、CodeBuddy Code、Hermes 等复用 ACP 的工作区准备、创建、交互与恢复流程，各 profile 提供启动入口与能力差异。</dd>
-        <dt>状态怎样留下来</dt><dd>Connector 默认同步可读取的原生会话，按设备和实例保存检查点。电脑离线时仍可查看已同步的历史。ACP 用本地 SQLite 保存原生绑定、创建操作和待发通知，状态改变时推进修订号。</dd>
-        <dt>CodeBuddy 桌面扩展</dt><dd>扩展独立配对并轮询 IDE 历史。可以共享已有对话，或在受信任且已授权的项目里用文本新建桌面对话。文字、思考和工具条目同步到远端，审批与中断留在 IDE。<a href="https://github.com/YoungsGao/RunWeft/blob/main/integrations/codebuddy-desktop/README.md">扩展安装与版本 ↗</a></dd>
+        <dt>DSH、Pi 与 ACP</dt><dd>通过 Bridge 连接 DSH，或在工作台使用 Pi、CodeBuddy Code、Hermes 等支持 ACP 的程序。也可以登记自定义 ACP 程序，为不同任务指定运行环境。</dd>
+        <dt>会话与数据</dt><dd>项目文件留在工作电脑。Connector 默认同步受支持的原生会话，服务器保存会话内容和上传的附件。电脑离线时仍可查看已同步的历史，继续执行需要设备在线。</dd>
+        <dt>CodeBuddy 桌面扩展</dt><dd>在 IDE 中共享已有对话，或授权指定项目接收远程任务。可以从工作台查看回复和工具调用，审批和中断在 IDE 中完成。<a href="https://github.com/YoungsGao/RunWeft/blob/main/integrations/codebuddy-desktop/README.md">扩展安装与版本 ↗</a></dd>
       </dl>
     </div></section>
 
     <section id="teams" class="section wrap split" aria-labelledby="teams-title">
-      <header><p class="kind">源码版 / 多智能体编排</p><h2 id="teams-title">两个角色并行审查，<br>一个角色汇总</h2>
+      <header><p class="kind">团队协作 / 多智能体编排</p><h2 id="teams-title">两个角色并行审查，<br>一个角色汇总</h2>
         <p>从「新会话 → 多智能体编排」开始。默认先执行再复核，也可载入「研发交付」，或让首个 Agent 拆解目标。核对角色、设备、项目、模型和权限后再启动。</p>
         <a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/team-orchestration.md">查看编排与 MCP 授权指南 ↗</a>
       </header>
@@ -84,38 +84,38 @@
     </section>
 
     <section id="decisions" class="section wrap split" aria-labelledby="decision-title">
-      <header><h2 id="decision-title">设计取舍与异常处理</h2><p>默认部署只启动 Go 服务和 MySQL。编排直接使用工作电脑上的 Agent，Redis 和 RabbitMQ 按需启用。</p></header>
+      <header><h2 id="decision-title">连接中断时会怎样？</h2><p>默认部署包含 Go 服务、MySQL、Redis 和 RabbitMQ。会话记录、设备连接和后台任务分别恢复。</p></header>
       <div class="decisions">
-        <details open><summary>发出消息，设备却没回执</summary><p>服务端保留 <code>outcome_unknown</code>。相同消息 ID 和内容重试时先查原操作，设备上报带该 ID 的 Timeline 记录后才确认送达。新建 ACP 会话也带修订号，迟到的旧状态不能覆盖已确认的创建结果。</p></details>
-        <details><summary>手机错过了实时输出</summary><p>客户端带上次游标读取事件差量。变化过多或游标跨过重置点时，服务端要求重新取快照。这样多了一次持久化写入，但断线后仍能读到完整条目。</p></details>
-        <details><summary>设备重连到了另一个 Go 实例</summary><p>启用 Redis 后，租约记录当前持有设备连接的实例，跨实例 RPC 路由到该实例。旧连接释放租约时必须匹配令牌。数据库仍保存历史。多实例终端的客户端和 relay 回调需要路由到同一实例。</p></details>
-        <details><summary>后台队列或桌面连接中断</summary><p>可选 RabbitMQ 承担用量聚合和缩略图任务。任务先写 MySQL Outbox，恢复后按任务 ID 处理重复投递。CodeBuddy 凭据被拒绝时停止重连，可以重新配对原设备来保留已有会话。</p></details>
+        <details open><summary>消息发出后没有收到回执</summary><p>若投递记录显示结果未知（<code>outcome_unknown</code>），先核对时间线和原窗口。使用相同标识和内容重试时，服务会先检查原任务是否已经执行，避免重复派发。</p></details>
+        <details><summary>手机错过了实时输出</summary><p>重新连接后，工作台从上次读取的位置补齐消息。如果错过的更新太多，就重新获取完整会话快照，再继续接收新的回复。</p></details>
+        <details><summary>工作电脑连到了另一台服务器</summary><p>在多实例部署中，Redis 记录哪台服务实例正在连接这台电脑。其他实例据此转发消息，重新连接后更新归属。会话历史保存在 MySQL 中。</p></details>
+        <details><summary>后台任务暂时无法处理</summary><p>RabbitMQ 负责分发用量统计和图片缩略图任务。任务先保存在 MySQL 中，队列恢复后可以继续处理。会话消息使用独立的投递记录。</p></details>
       </div>
     </section>
 
     <section id="recovery" class="evidence"><div class="wrap">
       <header class="section-head"><h2>故障恢复的实测记录</h2><a href="./docs/demo/recovery-sample.json">逐次样本 JSON ↗</a></header>
-      <p class="intro">单实例 Go 服务连接 MySQL 8.4.8，由受控 Connector 注入故障。实验关闭 Redis，不调用模型。</p>
+      <p class="intro">以下记录来自单实例故障实验，使用 MySQL 8.4.8 和受控 Connector。实验单独关闭了 Redis，未调用模型。</p>
       <div class="results">
-        <article><p class="metric">0 <small>次重复启动</small></p><h3>三次丢回执，每次仅执行一次</h3><p>每轮从首次请求的 503，经同 ID 查证的 409，到找到消息记录后的 200，合计只触发一次派发。</p></article>
-        <article><p class="metric">3 / 3 <small>次补读一致</small></p><h3>重连端追上持续在线端</h3><p>每轮断线期间写入两条变化。重连后核对条目 ID、顺序、修订、状态和正文，并确认下一条实时事件仍能送达。</p></article>
+        <article><p class="metric">0 <small>次重复启动</small></p><h3>三次丢回执，每次仅执行一次</h3><p>模拟电脑已接到任务、回执却丢失的情况。客户端用相同的消息标识重试，三轮实验都没有重复启动任务。</p></article>
+        <article><p class="metric">3 / 3 <small>次补读一致</small></p><h3>重连后看到相同的会话</h3><p>每轮断线期间写入两条更新。重连后，消息顺序、正文和状态与持续在线的客户端一致，后续的实时更新也能正常收到。</p></article>
       </div>
       <a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/recovery-demo.md">复现故障实验 ↗</a>
     </div></section>
 
     <section class="section wrap split" id="demo" aria-labelledby="checks-title">
-      <div><h2 id="checks-title">测试与执行回放</h2><p>常规 CI 使用 MySQL 跑 Go 竞态和集成测试，验证 HTTPS、附件和备份恢复。Redis 和 RabbitMQ 的集成测试需手动启用。另有 Connector 同步、ACP、桌面会话绑定和控制权测试。</p>
+      <div><h2 id="checks-title">测试与执行回放</h2><p>打开回放，看看 Codex 如何读取项目说明、生成报告并核对结果。自动化测试还覆盖会话同步、设备控制权、Redis 路由、RabbitMQ 任务恢复和备份还原。</p>
         <div class="links"><a href="https://github.com/YoungsGao/RunWeft/actions/workflows/quality.yml">CI 运行记录 ↗</a><a href="https://github.com/YoungsGao/RunWeft/blob/main/docs/backend/benchmark.md">k6 压测方法 ↗</a></div>
         <details class="replay"><summary>播放真实 Codex 任务回放</summary><figure><img src="./docs/demo/codex-replay.gif" width="1100" height="650" loading="lazy" alt="Codex 读取 README、写入报告、读回文件并回复的会话时间线"><figcaption>回放来自一次真实任务的服务端记录。上方恢复实验使用受控设备。</figcaption></figure></details>
       </div>
       <aside class="limits"><h3>现有局限</h3><ul>
-        <li>新版编排需要配套的源码版工作台、服务端和 Connector。v0.2.0 安装包没有该入口。继续执行时，电脑需在线且 Agent 已登录。</li>
-        <li>Claude Desktop 适配 Windows 1.18286.0，要求桌面已解锁且原窗口可用。CodeBuddy CN 适配 1.106.1 与 coding-copilot 3.10.0，约每 1.2 秒读取一次历史。</li>
-        <li>恢复样本来自本机单实例。k6 脚本提供相同历史分页负载与阈值，生产容量仍需按部署配置测量。</li>
+        <li>继续执行需要工作电脑在线且 Agent 已登录。多智能体编排需要使用配套版本的服务端、Connector 和工作台。</li>
+        <li>桌面接管依赖具体的应用版本。Claude Desktop 需要原窗口可用且桌面已解锁。CodeBuddy 的部分操作需要回到 IDE 完成。</li>
+        <li>跨设备交接会发送直接依赖的最终回复。工作区文件需要自行同步。停止任务不会撤销已经写入的文件。</li>
       </ul></aside>
     </section>
   </main>
-  <footer class="wrap"><b>续栈 RunWeft</b><p>RunWeft 提供自托管服务、Connector、定制 Web 和桌面工作台以及 CodeBuddy 扩展。</p>
-    <div class="links"><a href="./docs/prd/">需求与技术方案</a><a href="https://github.com/YoungsGao/RunWeft/releases/latest">旧版安装包</a><a href="https://github.com/YoungsGao/RunWeft/blob/main/NOTICE">上游来源与许可</a></div></footer>
+  <footer class="wrap"><b>续栈 RunWeft</b><p>自托管编程 Agent 工作台，支持跨设备续聊、多智能体协作和外部工具接入。</p>
+    <div class="links"><a href="./docs/prd/">需求与技术方案</a><a href="https://github.com/YoungsGao/RunWeft/releases/latest">版本与下载</a><a href="https://github.com/YoungsGao/RunWeft/blob/main/NOTICE">上游来源与许可</a></div></footer>
 </body>
 </html>

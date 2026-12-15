@@ -10,10 +10,4 @@ flags=(--project-name runweft --env-file .env -f compose.yaml -f compose.release
 if grep -qE '^AA_DOMAIN=.+$' .env; then
   flags+=(-f compose.https.yaml)
 fi
-if [[ "${RUNWEFT_REDIS:-0}" == 1 ]]; then
-  flags+=(-f compose.redis.yaml)
-fi
-if [[ "${RUNWEFT_RABBITMQ:-0}" == 1 ]]; then
-  flags+=(-f compose.mq.yaml)
-fi
 exec docker compose "${flags[@]}" "$@"

@@ -6,7 +6,8 @@
 
 ### 私人工作台与部署
 
-- 默认 Compose 只启动 Go 与 MySQL。Redis 移至 `compose.redis.yaml`，RabbitMQ 保留在 `compose.mq.yaml`。原先依赖 Redis 的部署升级时请显式加载覆盖文件。常规 CI 检查配置，真实可选服务测试改由手动触发。
+- Compose 和 Linux 部署包默认启动 Go、MySQL、Redis、RabbitMQ。凭据初始化脚本自动补齐 RabbitMQ 文件，保留已有密钥。升级前请核对[原项目名、数据卷和连接设置](docs/deployment/source.md#升级已有部署)。
+- 常规 CI 验证 Redis 路由、RabbitMQ 任务恢复、Compose 消费者以及备份还原。更新项目概览、展示页文案和[通用部署指南](docs/deployment/source.md)。
 - 增加[源码部署和 Tailscale 接入](docs/deployment/private.md)、Windows 按需启动与历史同步说明。展示页更新了部署入口、跨设备交接说明和测试范围。
 
 ### 团队与跨设备协作

@@ -17,6 +17,36 @@ services:
       interval: 5s
       timeout: 4s
       retries: 30
+  redis:
+    image: redis:7.4.8-alpine@sha256:7aec734b2bb298a1d769fd8729f13b8514a41bf90fcdd1f38ec52267fbaa8ee6
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  rabbitmq:
+    image: rabbitmq:4.3.2-alpine@sha256:835cbc6fabceedef7a3b0ce3195a17adccb753a3ba645bdd61c5557b6e4bf580
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: agents
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export RABBITMQ_DEFAULT_PASS="$$(cat /run/secrets/rabbitmq_password)"
+        exec docker-entrypoint.sh rabbitmq-server
+    secrets:
+      - rabbitmq_password
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
   server:
     build: .
     image: ${AA_SERVER_IMAGE:-runweft:lab}
@@ -40,16 +70,23 @@ services:
       AA_MYSQL_ADDRESS: mysql:3306
       AA_MYSQL_DATABASE: agents_anywhere
       AA_MYSQL_USER: agents
+      AA_REDIS_URL: ${AA_REDIS_URL:-redis://redis:6379/0}
+      AA_RABBITMQ_URL_FILE: /run/secrets/rabbitmq_url
       AA_MYSQL_PASSWORD_FILE: /run/secrets/mysql_password
     secrets:
       - aa_secret
       - mysql_password
       - setup_token
+      - rabbitmq_url
     volumes:
       - files-data:/var/lib/agents-anywhere/files
     ports:
       - "127.0.0.1:${AA_PORT:-8080}:8080"
     depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
       mysql:
         condition: service_healthy
     healthcheck:
@@ -66,6 +103,7 @@ services:
 volumes:
   mysql-data:
   files-data:
+  rabbitmq-data:
 secrets:
   aa_secret:
     file: ${AA_SECRET_DIR:-.secrets}/aa_secret
@@ -75,3 +113,7 @@ secrets:
     file: ${AA_SECRET_DIR:-.secrets}/mysql_root_password
   setup_token:
     file: ${AA_SECRET_DIR:-.secrets}/setup_token
+  rabbitmq_password:
+    file: ${AA_SECRET_DIR:-.secrets}/rabbitmq_password
+  rabbitmq_url:
+    file: ${AA_SECRET_DIR:-.secrets}/rabbitmq_url

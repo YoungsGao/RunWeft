@@ -28,7 +28,7 @@
 
 ### Linux 服务器
 
-服务器需要 Docker Engine、Docker Compose **v2.24.4 或更新版本**以及 Python 3。运行 `docker version` 确认当前账号能连接 Docker。运行 `uname -m`，`x86_64` 选 `amd64`，`aarch64` 选 `arm64`。v0.2.0 首次启动会从镜像仓库下载 MySQL、Redis 和 Caddy。当前 [main 分支源码部署](https://github.com/YoungsGao/RunWeft/blob/main/docs/deployment/private.md) 默认只启动 Go 和 MySQL。RunWeft 与 Web 已在发布包的镜像中。[Docker Compose 安装方式](https://docs.docker.com/compose/install/linux/)
+服务器需要 Docker Engine、Docker Compose **v2.24.4 或更新版本**以及 Python 3。运行 `docker version` 确认当前账号能连接 Docker。运行 `uname -m`，`x86_64` 选 `amd64`，`aarch64` 选 `arm64`。v0.2.0 首次启动会从镜像仓库下载 MySQL、Redis 和 Caddy。当前 [main 分支的 Compose 部署](https://github.com/YoungsGao/RunWeft/blob/main/docs/deployment/source.md) 默认启动 Go、MySQL、Redis 和 RabbitMQ。RunWeft 与 Web 已在发布包的镜像中。[Docker Compose 安装方式](https://docs.docker.com/compose/install/linux/)
 
 ```bash
 mkdir -p ~/runweft-install
