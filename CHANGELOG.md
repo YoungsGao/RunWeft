@@ -4,12 +4,17 @@
 
 ## 未发布
 
+### 私人工作台与部署
+
+- 默认 Compose 只启动 Go 与 MySQL。Redis 移至 `compose.redis.yaml`，RabbitMQ 保留在 `compose.mq.yaml`。原先依赖 Redis 的部署升级时请显式加载覆盖文件。常规 CI 检查配置，真实可选服务测试改由手动触发。
+- 增加[源码部署和 Tailscale 接入](docs/deployment/private.md)、Windows 按需启动与历史同步说明。展示页更新了部署入口、跨设备交接说明和测试范围。
+
 ### 团队与跨设备协作
 
 - 新增[自定义团队](docs/team-orchestration.md)，可指定角色、职责、设备、项目、Agent 实例和模型。支持串行、并行、依赖汇总、模型拆解建议以及角色和方案复用。
 - 服务端持久化进度和子会话绑定，重启后检查未完成任务。停止团队时取消待派发任务，并向可控制的子会话请求中断。
 - MCP 可按设备授权读取、任务执行、审批和工作区操作。支持撤销令牌。Connector 可注册用户配置的 ACP 程序。
-- 可选接入 [Agent Platform](docs/agent-platform.md) 五阶段流程，支持运行状态同步、人工确认与历史归档。
+- 团队统一在「多智能体编排」里运行。默认执行与复核，可载入研发交付方案。移除独立 Agent Platform 集成，Windows 启动和健康检查不再依赖 WSL 或固定数量的实例。
 
 ### 会话与工作台
 
@@ -19,7 +24,7 @@
 
 ### 升级与验证
 
-- 服务端启动时应用迁移 005–007，涉及平台记录、消息投递、团队和 MCP 授权。升级前备份 MySQL 和附件，降级前查看[回滚步骤](docs/agent-platform.md)。
+- 服务端启动时自动迁移至 008，停用旧流程并保留历史。升级前备份 MySQL 和附件，查看[迁移与回滚步骤](docs/team-orchestration.md#验证与升级)。
 - 发布流程从固定上游快照构建 [RunWeft Web 工作台](integrations/agents-anywhere/README.md)。桌面端自定义工作台需单独构建，原版客户端安装包保持原样。
 - 精简废弃适配器与迁移代码，保留协议测试样本。增加[属性测试和双设备回归](docs/regression-properties.md)，优化历史增量读取、目录请求合并和团队进度查询。
 

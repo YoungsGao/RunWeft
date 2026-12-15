@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/YoungsGao/agents-anywhere-go/internal/devicechannel"
-	"github.com/YoungsGao/agents-anywhere-go/internal/runtimes"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -203,14 +202,8 @@ func (s *Server) supportedToQueue(c *gin.Context, row session, peer *devicechann
 	return false
 }
 
-func acceptsDirectMessage(runtimeType, status string) bool {
-	if status == "idle" || status == "error" {
-		return true
-	}
-	// Agent Platform accepts text to resume a paused workflow. For other
-	// runtimes, an approval still has to be answered through its own notice.
-	_, platform := runtimes.APDisplayName(runtimeType)
-	return platform && status == "waiting_approval"
+func acceptsDirectMessage(status string) bool {
+	return status == "idle" || status == "error"
 }
 
 func (s *Server) sendMessage(c *gin.Context) {
@@ -271,7 +264,7 @@ func (s *Server) sendMessage(c *gin.Context) {
 		fail(c, 409, gin.H{"code": "external_writer", "message": "原窗口控制中，仅支持纯文本。"})
 		return
 	}
-	busy := !acceptsDirectMessage(row.RuntimeType, status)
+	busy := !acceptsDirectMessage(status)
 	if row.RuntimeType == "codex" && input.Queue == "interrupt" && busy && !s.requireTurnCapability(c, row, peer, "session.interrupt", &input.ExpectedTurnID) {
 		return
 	}

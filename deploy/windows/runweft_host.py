@@ -1,4 +1,4 @@
-"""Local single-user workstation supervisor. Keep credentials outside the checkout."""
+"""On-demand Windows executor for a remote RunWeft server. Keep credentials outside the checkout."""
 import json
 import os
 from pathlib import Path
@@ -6,7 +6,6 @@ import socket
 import subprocess
 import time
 import traceback
-import msvcrt
 
 root = Path(__file__).resolve().parent
 config = json.loads((root / "host.json").read_text(encoding="utf-8-sig"))
@@ -39,32 +38,39 @@ def maintain(name, args, **env):
 
 
 def check():
-    if not listening(33190):
-        maintain("database", [config["mysqld"], f"--defaults-file={root / 'my.ini'}"])
-    elif not listening(18090):
-        maintain("server", [root / "agents-server.exe"],
-                 AA_LISTEN="127.0.0.1:18090", AA_SECRET_FILE=str(secrets / "server"),
-                 AA_SETUP_TOKEN_FILE=str(secrets / "setup"), AA_MYSQL_ADDRESS="127.0.0.1:33190",
-                 AA_MYSQL_USER="runweft", AA_MYSQL_DATABASE="runweft",
-                 AA_MYSQL_PASSWORD_FILE=str(secrets / "db"), AA_REGISTRATION_OPEN="false",
-                 AA_FILES_DIR=str(root / "files"), AA_WEB_DIR=str(root / "web"), GIN_MODE="release")
-    if config.get("codex") and not listening(39121):
+    target = root.parent / "cpu"
+    if not listening(18091):
+        maintain("private-ssh", [
+            str(Path(os.environ["SystemRoot"]) / "System32" / "OpenSSH" / "ssh.exe"),
+            "-N", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+            "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=25",
+            "-o", "ServerAliveInterval=25", "-o", "ServerAliveCountMax=3",
+            "-L", "127.0.0.1:18091:127.0.0.1:18090", config["privateServer"],
+        ])
+    codex = config.get("codex")
+    if codex and not listening(39121):
         maintain("codex-owner", [
-            config["codex"], "app-server", "--listen", "ws://127.0.0.1:39121",
+            codex, "app-server", "--listen", "ws://127.0.0.1:39121",
             "--ws-auth", "capability-token", "--ws-token-file", secrets / "codex",
         ])
-    if not listening(38012):
-        maintain("platform", ["wsl.exe", "-d", config["distro"], "-u", config["user"],
-                             "--", config["ap_python"], config["ap_launcher"]])
-    if (root / "connector.json").is_file() and listening(18090) and listening(38012):
+
+    # Never present pairing credentials through an unrelated listener.
+    tunnel = children.get("private-ssh")
+    if tunnel is None or tunnel.poll() is not None or not listening(18091):
+        return
+    if (target / "connector.json").is_file():
+        env = {"AGENT_CONNECTOR_DATA_DIR": str(target / "agent-data")}
+        if codex:
+            env["RUNWEFT_CODEX_OWNER_TOKEN_FILE"] = str(secrets / "codex")
         maintain("connector", [config["cli"], "start"],
-                 AGENT_CONNECTOR_CONFIG=str(root / "connector.json"),
-                 AGENT_PLATFORM_API_KEY=(secrets / "api").read_text().strip(),
-                 RUNWEFT_CODEX_OWNER_TOKEN_FILE=str(secrets / "codex"),
-                 RUNWEFT_CODEX_NATIVE_QUEUE="1", PYTHONUTF8="1")
+                 AGENT_CONNECTOR_CONFIG=str(target / "connector.json"),
+                 RUNWEFT_CODEX_NATIVE_QUEUE="1", PYTHONUTF8="1", **env)
 
 
 if __name__ == "__main__":
+    import msvcrt
+    logs.mkdir(exist_ok=True)
+
     with (root / "host.lock").open("a+b") as lock:
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)

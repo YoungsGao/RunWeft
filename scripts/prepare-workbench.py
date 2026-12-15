@@ -7,7 +7,7 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1] / "integrations" / "agents-anywhere"
 APPS = ("web-next", "desktop-workbench/renderer")
-COMPONENTS = ("agent-platform.tsx", "team-board.tsx", "session-actions.ts", "delivery-status.tsx")
+COMPONENTS = ("team-board.tsx", "session-actions.ts", "delivery-status.tsx")
 
 
 def main() -> None:
@@ -28,9 +28,11 @@ def main() -> None:
             files.append(((SOURCE / name).resolve(strict=True), target))
 
     patch = str(SOURCE / "client.patch")
-    subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
+    # The upstream composer tests use literal LF markers, including on Windows.
+    apply = ["git", "-c", "core.autocrlf=input", "apply"]
+    subprocess.run([*apply, "--check", patch], cwd=root, check=True)
     if not args.check:
-        subprocess.run(["git", "apply", patch], cwd=root, check=True)
+        subprocess.run([*apply, patch], cwd=root, check=True)
         for source, target in files:
             shutil.copyfile(source, target)
 

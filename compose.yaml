@@ -17,15 +17,6 @@ services:
       interval: 5s
       timeout: 4s
       retries: 30
-  redis:
-    image: redis:7.4.8-alpine@sha256:7aec734b2bb298a1d769fd8729f13b8514a41bf90fcdd1f38ec52267fbaa8ee6
-    restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
   server:
     build: .
     image: ${AA_SERVER_IMAGE:-runweft:lab}
@@ -41,7 +32,6 @@ services:
       AA_SETUP_TOKEN_FILE: /run/secrets/setup_token
       AA_PUBLIC_ORIGIN: ${AA_PUBLIC_ORIGIN:-}
       AA_REGISTRATION_OPEN: ${AA_REGISTRATION_OPEN:-false}
-      AA_REDIS_URL: ${AA_REDIS_URL:-redis://redis:6379/0}
       AA_FILES_DIR: /var/lib/agents-anywhere/files
       AA_ALLOWED_ORIGINS: ${AA_ALLOWED_ORIGINS:-}
       AA_TRUSTED_PROXIES: ${AA_TRUSTED_PROXIES:-}
@@ -61,8 +51,6 @@ services:
       - "127.0.0.1:${AA_PORT:-8080}:8080"
     depends_on:
       mysql:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "agents-server", "healthcheck"]

@@ -1,13 +1,6 @@
 {
-  "mysqld": "E:\\tools\\mysql\\bin\\mysqld.exe",
   "cli": "E:\\agents-anywhere-go\\connector\\.venv\\Scripts\\anywhere-cli.exe",
   "desktop": "D:\\anywhere\\Agents Anywhere\\Agents Anywhere.exe",
   "codex": "C:\\tools\\codex.exe",
-  "distro": "AP-Ubuntu",
-  "user": "ubuntu",
-  "ap_source": "/mnt/d/agent-platform/src",
-  "ap_python": "/home/ubuntu/code/agent-platform/.venv/bin/python",
-  "ap_launcher": "/mnt/c/Users/USER/AppData/Local/RunWeft/service/runweft_ap.py",
-  "ap_home": "/home/ubuntu/.agent-platform-r1",
-  "mcp_prefix": "r1_"
+  "privateServer": "my-ssh-host"
 }

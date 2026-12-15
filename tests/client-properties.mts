@@ -2,35 +2,25 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { primaryInterrupt, sessionActions, deliveryRows, codexControls } from "../integrations/agents-anywhere/session-actions.ts"
 
-test("composer preserves stop, queue and clarification across status and capability changes", () => {
-  const stages = ["", "DEVELOPING", "AWAITING_HUMAN", "DONE", "ABORTED"]
-  for (const stage of stages) {
-    for (let mask = 0; mask < 1024; mask++) {
-      const bit = (i: number) => !!(mask & (1 << i))
-      const busy = bit(0)
-      const input = {
-        stage, busy, waitingApproval: busy && bit(1), online: bit(2), creating: bit(3),
-        takeover: bit(4), canQueue: bit(5), queued: bit(6), canInterrupt: bit(7),
-      }
-      const a = sessionActions(input)
-      const hasDraft = bit(8)
-      const command = bit(9)
-      const primary = primaryInterrupt(a.showInterrupt, a.clarifying, a.queueMode && hasDraft, command)
-      const secondary = a.showBusyControls && !primary && a.showInterrupt
-      const finished = stage === "DONE" || stage === "ABORTED"
-      const writable = input.takeover && input.online && !input.creating && !finished
-      const context = JSON.stringify({input, hasDraft, command})
-      assert.equal(Number(primary) + Number(secondary),
-        Number(writable && busy && input.canInterrupt), context)
-      if (finished || !input.online) assert.ok(!a.acceptsUserInput, context)
-      if (stage || !writable) assert.ok(!a.queueMode, context)
-      if (stage === "AWAITING_HUMAN" && input.waitingApproval && writable) {
-        assert.ok(a.acceptsUserInput && !primary, context)
-      }
-      if (writable && !stage && busy && input.canQueue && hasDraft) {
-        assert.ok(a.queueMode && a.acceptsUserInput && !primary, context)
-      }
+test("composer preserves the stop action and queue across capability changes", () => {
+  for (let mask = 0; mask < 512; mask++) {
+    const bit = (i: number) => !!(mask & (1 << i))
+    const input = {
+      busy: bit(0), online: bit(1), creating: bit(2), takeover: bit(3),
+      canQueue: bit(4), queued: bit(5), canInterrupt: bit(6),
     }
+    const a = sessionActions(input)
+    const hasDraft = bit(7)
+    const command = bit(8)
+    const primary = primaryInterrupt(a.showInterrupt, a.queueMode && hasDraft, command)
+    const secondary = a.showBusyControls && !primary && a.showInterrupt
+    const writable = input.takeover && input.online && !input.creating
+    const context = JSON.stringify({input, hasDraft, command})
+    assert.equal(Number(primary) + Number(secondary),
+      Number(writable && input.busy && input.canInterrupt), context)
+    assert.equal(a.queueMode, writable && input.canQueue && (input.busy || input.queued), context)
+    assert.equal(a.acceptsUserInput, input.online && (!input.busy || a.queueMode), context)
+    if (a.queueMode && hasDraft) assert.ok(!primary, context)
   }
 })
 

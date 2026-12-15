@@ -264,7 +264,7 @@ class AcpRuntime(AgentRuntime):
                 scope="session",
                 runtime=self.config.runtime,
                 session_id=session_id,
-                available=ready,
+                available=ready and state["status"] == "idle",
             ),
             RuntimeCapability(
                 capability_id="session.interaction.approval",

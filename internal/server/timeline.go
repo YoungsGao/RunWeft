@@ -197,7 +197,7 @@ func (s *Server) ingestTimeline(ctx context.Context, connector string, item noti
 				return err
 			}
 		}
-		return projectAPState(tx, row, items)
+		return nil
 	})
 	switch {
 	case errors.Is(err, errTimelineOrder):

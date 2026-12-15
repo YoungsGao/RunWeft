@@ -1,8 +1,6 @@
 /** Shared by the web and desktop composers. Status may arrive before capabilities. */
 export function sessionActions(input: {
-  stage: string
   busy: boolean
-  waitingApproval: boolean
   online: boolean
   creating: boolean
   takeover: boolean
@@ -10,24 +8,20 @@ export function sessionActions(input: {
   queued: boolean
   canInterrupt: boolean
 }) {
-  const completed = input.stage === "DONE" || input.stage === "ABORTED"
-  const clarifying = input.stage === "AWAITING_HUMAN" && input.waitingApproval
-  const writable = input.online && !input.creating && input.takeover && !completed
-  // Platform clarifications resume a workflow directly even if the previous
-  // runtime's queue capability has not yet been replaced.
-  const queueMode = writable && !input.stage && input.canQueue && (input.busy || input.queued)
+  const writable = input.online && !input.creating && input.takeover
+  const queueMode = writable && input.canQueue && (input.busy || input.queued)
   const showBusyControls = writable && input.busy
   return {
-    completed, clarifying, queueMode, showBusyControls,
+    queueMode, showBusyControls,
     showInterrupt: showBusyControls && input.canInterrupt,
-    acceptsUserInput: input.online && !completed && (!input.busy || queueMode || clarifying),
+    acceptsUserInput: input.online && (!input.busy || queueMode),
   }
 }
 
 export function primaryInterrupt(
-  interruptible: boolean, clarifying: boolean, queueSubmitReady: boolean, commandVisible: boolean,
+  interruptible: boolean, queueSubmitReady: boolean, commandVisible: boolean,
 ) {
-  return interruptible && !clarifying && !queueSubmitReady && !commandVisible
+  return interruptible && !queueSubmitReady && !commandVisible
 }
 
 type Delivery = {

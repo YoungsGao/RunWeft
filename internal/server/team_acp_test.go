@@ -78,7 +78,7 @@ for line in sys.stdin:
 		}
 		a.json("POST", "/connectors", owner, gin.H{"name": id}).expect(t, 200, &enrolled)
 		dev := enrolled.Connector.ID
-		startAPTestConnector(t, python, a.http.URL, dev, enrolled.ConnectorToken)
+		startTeamConnector(t, python, a.http.URL, dev, enrolled.ConnectorToken)
 		waitWorkflow(t, func() bool {
 			return a.db.Take(&runtimeTypeRecord{}, "connector_id = ? AND runtime_type = ?", dev, "custom-fixture").Error == nil
 		})
@@ -210,4 +210,39 @@ for line in sys.stdin:
 			t.Fatalf("missing handoff %+v", run.Steps)
 		}
 	}
+}
+
+func startTeamConnector(t *testing.T, python, baseURL, id, token string) {
+	t.Helper()
+	cmd := exec.Command(python, "-c", `
+import asyncio
+from connector.core.config import ConnectorConfig
+from connector.runtimes.custom_agents import local_agents
+from connector.server.client import BackendRpcClient
+config = ConnectorConfig.from_env()
+config.proxy = "direct"
+asyncio.run(BackendRpcClient(config, agent_runtime_providers=tuple(local_agents())).run_forever())
+`)
+	cmd.Dir = "../../connector"
+	cmd.Env = append(cmd.Environ(), "AGENT_SERVER_URL="+baseURL, "AGENT_CONNECTOR_ID="+id,
+		"AGENT_CONNECTOR_TOKEN="+token, "AGENT_CONNECTOR_RECONNECT_SECONDS=0.2",
+		"AGENT_CONNECTOR_STATE_FILE="+filepath.Join(t.TempDir(), "state.json"))
+	log, err := os.Create(filepath.Join(t.TempDir(), "connector.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		log.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		log.Close()
+		if t.Failed() {
+			raw, _ := os.ReadFile(log.Name())
+			t.Logf("Connector log tail:\n%s", raw[max(0, len(raw)-9000):])
+		}
+	})
 }

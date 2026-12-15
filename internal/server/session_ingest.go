@@ -46,7 +46,8 @@ func resolveSession(tx *gorm.DB, connector string, i sessionIdentity, lock bool)
 	}
 	err := find().Where("id = ?", i.SessionID).Take(&row).Error
 	if err == nil {
-		if row.ConnectorID != connector || (i.Runtime != "" && i.Runtime != row.RuntimeType) ||
+		if row.ConnectorID != connector || retiredRuntimeType(row.RuntimeType) ||
+			(i.Runtime != "" && i.Runtime != row.RuntimeType) ||
 			(i.RuntimeType != "" && i.RuntimeType != row.RuntimeType) || (i.RuntimeID != "" && i.RuntimeID != row.RuntimeID) ||
 			(i.ExternalID != "" && row.ExternalSessionID != nil && i.ExternalID != *row.ExternalSessionID) {
 			return row, errSessionBinding

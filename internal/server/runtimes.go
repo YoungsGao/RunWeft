@@ -26,7 +26,17 @@ var (
 )
 
 func validRuntimeType(typ string) bool {
-	return len(typ) <= 64 && !strings.HasPrefix(typ, "rti_") && runtimeTypePattern.MatchString(typ)
+	return len(typ) <= 64 && !strings.HasPrefix(typ, "rti_") && runtimeTypePattern.MatchString(typ) && !retiredRuntimeType(typ)
+}
+
+// Older connectors still advertise these workflows during a rolling upgrade.
+// Keep their bindings for history, but never offer them for new work.
+func retiredRuntimeType(typ string) bool {
+	switch typ {
+	case "ap-researcher", "ap-architect", "ap-developer", "ap-reviewer", "ap-acceptor":
+		return true
+	}
+	return false
 }
 
 func validRuntimeIdentity(typ, id string) bool {
@@ -68,7 +78,6 @@ type runtimeInstance struct {
 }
 
 func (s *Server) registerRuntimeRoutes(group *gin.RouterGroup) {
-	s.registerAPRoutes(group)
 	group.GET("/:id/runtime-types", s.runtimeInventory(true, false))
 	group.POST("/:id/runtime-types/discover", s.runtimeInventory(true, true))
 	group.GET("/:id/runtimes", s.runtimeInventory(false, false))
@@ -295,6 +304,9 @@ func (s *Server) runtimeRows(db *gorm.DB, id string) ([]gin.H, error) {
 	}
 	views := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
+		if retiredRuntimeType(row.RuntimeType) {
+			continue
+		}
 		views = append(views, s.runtimeView(row, types[row.RuntimeType]))
 	}
 	return views, nil
@@ -316,6 +328,9 @@ func (s *Server) dashboardRuntimes(db *gorm.DB, owner string) ([]gin.H, error) {
 	}
 	views := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
+		if retiredRuntimeType(row.RuntimeType) {
+			continue
+		}
 		views = append(views, s.runtimeView(row, types[[2]string{row.ConnectorID, row.RuntimeType}]))
 	}
 	return views, nil
@@ -336,6 +351,9 @@ func (s *Server) requestDiscovery(ctx context.Context, d device, peer *devicecha
 	for _, value := range raw {
 		entry := objectValue(value)
 		kind := jsonText(entry["runtimeType"])
+		if retiredRuntimeType(kind) {
+			continue
+		}
 		_, available := entry["available"].(bool)
 		if !validRuntimeType(kind) || seen[kind] || jsonText(entry["displayName"]) == "" || !available {
 			return errRuntimeReply

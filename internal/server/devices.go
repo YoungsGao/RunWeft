@@ -342,3 +342,37 @@ func deviceOS(value string) *string {
 		return nil
 	}
 }
+
+// Local diagnostics use the enrolled connector, never the owner's password.
+// Return only its own runtime status, without user data or workflow details.
+func (s *Server) connectorHealth(c *gin.Context) {
+	noCache(c)
+	ctx := c.Request.Context()
+	d, err := s.authenticateConnector(ctx, parseConnectorToken(c))
+	if errors.Is(err, errAccess) {
+		fail(c, 401, "connector authentication failed")
+		return
+	}
+	if err != nil {
+		s.databaseError(c, err)
+		return
+	}
+	db := s.db.WithContext(ctx)
+	var rows []runtimeInstance
+	err = db.Select("runtime_type, status").
+		Where("connector_id = ? AND active = TRUE", d.ID).Order("runtime_id").Find(&rows).Error
+	if !s.resourceResult(c, err, "runtimes") {
+		return
+	}
+	ready, codex := 0, ""
+	for _, row := range rows {
+		if row.Status == "running" {
+			ready++
+		}
+		if row.RuntimeType == "codex" && (codex == "" || row.Status == "running") {
+			codex = row.Status
+		}
+	}
+	c.JSON(200, gin.H{"connectorOnline": s.hub.Online(d.ID), "enabledRuntimes": len(rows),
+		"readyRuntimes": ready, "codex": codex})
+}
