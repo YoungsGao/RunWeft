@@ -168,7 +168,7 @@ def restore(args, compose):
     expected = compose.run("run", "--no-deps", "--rm", "-T", "server", "schema-version", capture=True)
     if expected != manifest["schemaVersion"]:
         raise ValueError(f"Image expects {expected}; snapshot contains {manifest['schemaVersion']}.")
-    compose.run("up", "-d", "--wait", "mysql", "redis")
+    compose.run("up", "-d", "--wait", "mysql")
     compose.data_tools("restore")
     for kind, name in STATE_ARCHIVES.items():
         destination = getattr(args, kind)

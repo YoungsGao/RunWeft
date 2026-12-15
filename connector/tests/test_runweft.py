@@ -2,24 +2,8 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 
-import pytest
-
-from connector.runtimes.ap_agent import workflow_options
 from connector.runtimes.codex.ipc import local_owner
 from connector.server.snapshot_body import snapshot_body
-
-
-def test_team_options_cannot_change_service_or_raise_budget():
-    config = {"budget_per_request": 5}
-    team = {"providers": {"architect": "codex"}, "instructions": {"architect": "Design first"}}
-    options = workflow_options({"agentPlatform": {**team, "simulation": True}}, config)
-    assert options == {**team, "budget_per_request": 5, "profile": "fake"}
-    for invalid in (
-        {"endpoint": "untrusted"}, {"providers": {"other": "codex"}},
-        {"budget": True}, {"budget": 6}, {"instructions": {"architect": "a" * 3001}},
-    ):
-        with pytest.raises(ValueError):
-            workflow_options({"agentPlatform": invalid}, config)
 
 
 def test_snapshot_keeps_identity_of_oversized_local_item():

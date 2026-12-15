@@ -98,62 +98,10 @@ func TestMySQLNativeQueueReplayProperties(t *testing.T) {
 	}
 }
 
-func TestMySQLPlatformProjectionProperties(t *testing.T) {
-	a := newTestApp(t, true)
-	owner := a.signup(t, "stage-replay@example.org").AccessToken
-	dev := a.enroll(t, owner)
-	const sid = "ss-stage"
-	a.ingest(t, dev, inputNotice("session.meta.upsert", sessionInput(sid, "codex", "codex", "/workspace")))
-	rid, kind := "run1", "transition"
-	row := session{ID: sid, RuntimeType: "ap-architect", ExternalSessionID: &rid}
-	stages := []string{"RESEARCHING", "ARCHITECTING", "DEVELOPING", "GATING", "REVIEWING", "AWAITING_HUMAN", "ACCEPTING", "DONE"}
-	item := func(seq int) incomingItem {
-		return incomingItem{Source: timelineSource{Runtime: row.RuntimeType, SessionID: &rid, Event: &kind},
-			Content: jsonBytes(map[string]any{"agentPlatform": map[string]any{
-				"seq": seq, "target": stages[seq%len(stages)], "run_id": rid, "kind": kind,
-			}})}
-	}
-	rng := rand.New(rand.NewPCG(31, 41))
-	highest := -1
-	for step := 1; step <= 32; step++ {
-		batch := make([]incomingItem, 1+rng.IntN(7))
-		for i := range batch {
-			seq := rng.IntN(step + 1)
-			highest = max(seq, highest)
-			batch[i] = item(seq)
-		}
-		if err := projectAPState(a.db, row, batch); err != nil {
-			t.Fatal(err)
-		}
-		wrong := item(step + 1)
-		other := "other"
-		wrong.Source.SessionID = &other
-		if err := projectAPState(a.db, row, []incomingItem{item(step + 1), wrong}); !errors.Is(err, errSessionBinding) {
-			t.Fatalf("cross-run batch: %v", err)
-		}
-		var state agentPlatformSessionState
-		if err := a.db.Take(&state, "session_id = ?", sid).Error; err != nil {
-			t.Fatal(err)
-		}
-		if state.SourceVersion != int64(highest) || state.Stage != stages[highest%len(stages)] {
-			t.Fatalf("step %d: %+v expected latest version %d", step, state, highest)
-		}
-	}
-}
-
-func TestApprovalMessageProperties(t *testing.T) {
-	roles := []string{"ap-architect", "ap-developer", "ap-researcher", "ap-reviewer", "ap-acceptor"}
-	for _, role := range roles {
-		for _, status := range []string{"idle", "running", "waiting_approval", "blocked", "error", "stopping", "waiting"} {
-			normal := status == "idle" || status == "error"
-			for _, other := range []string{"claude", "codex", "ap-unknown", role + "-copy"} {
-				if acceptsDirectMessage(other, status) != normal {
-					t.Fatalf("unexpected send capability for %s in %s", other, status)
-				}
-			}
-			if acceptsDirectMessage(role, status) != (normal || status == "waiting_approval") {
-				t.Fatalf("unexpected workflow capability for %s in %s", role, status)
-			}
+func TestDirectMessageRequiresFinishedTurn(t *testing.T) {
+	for _, status := range []string{"idle", "running", "waiting_approval", "blocked", "error", "stopping", "waiting", "pending", "disconnected"} {
+		if acceptsDirectMessage(status) != (status == "idle" || status == "error") {
+			t.Fatalf("unexpected send capability in %s", status)
 		}
 	}
 }

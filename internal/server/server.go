@@ -83,7 +83,6 @@ type Server struct {
 	diagnostics       *diagnostics
 	notificationBytes atomic.Int64
 	ingestSlots       chan struct{}
-	apCreateSlots     chan struct{}
 }
 
 func New(ctx context.Context, db *gorm.DB, config Config, log *slog.Logger) (*Server, error) {
@@ -105,15 +104,14 @@ func New(ctx context.Context, db *gorm.DB, config Config, log *slog.Logger) (*Se
 	}
 	s := &Server{
 		db: db, config: config, log: log, hub: devicechannel.New(),
-		instanceID:    randomToken("go_", 12),
-		startedAt:     clock(),
-		setupExpiry:   clock().Add(30 * time.Minute),
-		teamWake:      make(chan string, 256),
-		streams:       newStreamHub(),
-		live:          newLiveCache(),
-		drainDone:     make(chan struct{}),
-		ingestSlots:   make(chan struct{}, 8),
-		apCreateSlots: make(chan struct{}, 16),
+		instanceID:  randomToken("go_", 12),
+		startedAt:   clock(),
+		setupExpiry: clock().Add(30 * time.Minute),
+		teamWake:    make(chan string, 256),
+		streams:     newStreamHub(),
+		live:        newLiveCache(),
+		drainDone:   make(chan struct{}),
+		ingestSlots: make(chan struct{}, 8),
 	}
 	var count int64
 	if err := db.WithContext(ctx).Model(&user{}).Count(&count).Error; err != nil {

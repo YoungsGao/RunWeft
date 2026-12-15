@@ -4,12 +4,51 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      optional_services:
+        description: Run the additional Redis and RabbitMQ integration tests
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4.8@sha256:2952e3be7807f06fc18de50b3ea1a632d5c70d63482ff7d7376fe3aa8999babf
+        env:
+          MYSQL_ROOT_PASSWORD: aa-ci-mysql-test-only
+          MYSQL_ROOT_HOST: "%"
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --silent"
+          --health-interval=5s --health-timeout=3s --health-retries=30
+    env:
+      GIN_MODE: release
+      AA_TEST_MYSQL_DSN: root:aa-ci-mysql-test-only@tcp(127.0.0.1:3306)/
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: test -z "$(gofmt -l cmd internal)"
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - name: Install CodeBuddy desktop dependencies
+        working-directory: integrations/codebuddy-desktop
+        run: npm ci
+      - run: npm test
+      - run: npm run test:client
+
+  optional-services:
+    if: github.event_name == 'workflow_dispatch' && inputs.optional_services
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -47,19 +86,9 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - run: test -z "$(gofmt -l cmd internal)"
-      - run: go vet ./...
-      - run: go test -race -count=1 ./...
+      - run: go test -race -count=1 ./internal/server ./internal/devicechannel
         env:
           AA_TEST_RABBIT_RESTART_CONTAINER: ${{ job.services.rabbitmq.id }}
-      - name: Install CodeBuddy desktop dependencies
-        working-directory: integrations/codebuddy-desktop
-        run: npm ci
-      - run: npm test
-      - run: npm run test:client
 
   deploy:
     runs-on: ubuntu-24.04
@@ -84,6 +113,8 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_*.py'
       - run: |
           python scripts/lab/init-secrets.py
+          test "$(docker compose config --services | sort | xargs)" = "mysql server"
+          docker compose -f compose.yaml -f compose.redis.yaml -f compose.mq.yaml config --quiet
           docker compose -p aa-ci -f compose.yaml -f compose.https.yaml config --quiet
           docker compose -p aa-ci -f compose.yaml -f compose.https.yaml up --build -d --wait --wait-timeout 150
       - name: HTTPS, WebSocket keepalives and frozen JSON Schema
@@ -112,7 +143,7 @@ jobs:
           docker compose -p aa-restore up -d --wait --wait-timeout 140
           python scripts/lab/verify.py check --origin "$AA_PUBLIC_ORIGIN" \
             --state "$RUNNER_TEMP/aa-fixture.json" --contracts frozen/contracts
-          docker compose -p aa-restore up -d --force-recreate --wait --wait-timeout 140 mysql redis server
+          docker compose -p aa-restore up -d --force-recreate --wait --wait-timeout 140 mysql server
           python scripts/lab/verify.py check --origin "$AA_PUBLIC_ORIGIN" \
             --state "$RUNNER_TEMP/aa-fixture.json" --contracts frozen/contracts
       - if: failure()
@@ -141,7 +172,7 @@ jobs:
           tests/test_acp_preparation_failure.py tests/test_acp_engine.py
           tests/test_acp_dialect_replay.py tests/test_ingest_recovery.py
           tests/test_runtime_sync_rejections.py tests/test_sync_state.py
-          tests/test_*properties.py tests/test_runweft.py tests/test_ap_agent.py
+          tests/test_*properties.py tests/test_runweft.py
           tests/test_team_agents.py tests/test_acp_projection.py
           tests/test_codex_incremental_reads.py tests/test_runtime_sync_pacing.py
           tests/test_runtime_storage.py tests/test_connector_architecture.py

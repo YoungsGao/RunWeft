@@ -1,22 +1,32 @@
 # 续栈 RunWeft
 
-**在工作电脑上启动 Agent，从手机或浏览器继续对话，也可以把任务分给多台设备上的 Agent。** RunWeft 是自托管的 Go 服务。工作目录和执行进程留在工作电脑，Python Connector 负责调用本机工具，服务端保存会话、投递记录和团队进度。
+**电脑上的 Agent 继续工作，你可以在手机上看进度、处理审批、接着发消息。** 需要多人分工时，从同一个工作台给 Agent 分配项目、模型和前置任务，由服务器按依赖调度。
 
-[安装稳定版](docs/deployment/release.md) · [体验源码版](#启动-go-后端) · [配置团队](docs/team-orchestration.md) · [接管会话](docs/runweft-workstation.md#接管-codex) · [项目展示](https://youngsgao.github.io/RunWeft/) · [更新日志](CHANGELOG.md)
+[项目展示与任务回放](https://youngsgao.github.io/RunWeft/) · [部署私人工作台](docs/deployment/private.md) · [本机试用](#启动-go-后端) · [编排手册](docs/team-orchestration.md) · [更新日志](CHANGELOG.md)
 
 [![CI](https://github.com/YoungsGao/RunWeft/actions/workflows/quality.yml/badge.svg)](https://github.com/YoungsGao/RunWeft/actions/workflows/quality.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 ## 先选一种使用方式
 
+**当前源码的最小组合**是一个 Go 服务、MySQL 8.4 和执行电脑上的 Python Connector。浏览器界面由 Go 托管，需先构建配套 Web。Redis 和 RabbitMQ 各自保留独立配置，默认都不启动。编排直接使用已有 Agent，无需另装 Agent Platform 或 WSL。
+
+| 你在哪台设备上 | 日常怎么用 |
+| --- | --- |
+| 服务器 | [通过 Docker 部署](docs/deployment/private.md)。服务与数据库常驻，保留账号、已同步的会话、附件和团队运行状态 |
+| Windows 电脑 | 配置好[按需启动](docs/runweft-workstation.md#首次配置)后，从快捷方式打开 Agents Anywhere，自动建立 SSH 隧道并启动 Connector。关闭客户端后仍能处理手机请求，注销后需要重新打开 |
+| 手机或平板 | 打开 Tailscale，用浏览器访问自己服务器的私网 HTTPS 地址，以同一工作台账号登录。电脑离线时可以查看已同步内容，执行任务要等设备上线 |
+
+### 按任务查找
+
 | 想做什么 | 从哪里开始 | 需要准备 |
 | --- | --- | --- |
 | 继续电脑上的编程任务 | [配对工作电脑](connector/README.md)，打开已有会话并接管 | 工作机在线，Agent 已登录，原窗口允许相应操作 |
 | 让多个 Agent 并行分析、相互复核 | [新会话 → 多智能体编排](docs/team-orchestration.md) | 新版工作台、Go 服务和已登记的项目 |
 | 让外部 MCP 客户端调用指定设备 | [编排 → MCP 授权](docs/team-orchestration.md#外部编排客户端) | 选择设备和授权范围，连接 `/api/v2/mcp` |
-| 按调研、架构、开发、审查、验收运行项目 | [Agent Platform 集成](docs/agent-platform.md) | 单独部署 Agent Platform 并导入配置，真实运行需要已提交的 Git 项目 |
+| 从调研一路做到验收 | [多智能体编排 → 载入方案 → 研发交付](docs/team-orchestration.md#从新会话开始) | 一个已登记的项目和一个可用 Agent 即可开始 |
 
-> **版本说明**　本文介绍当前源码。已发布的 [v0.2.0](https://github.com/YoungsGao/RunWeft/releases/tag/v0.2.0) 和上游原版客户端没有新版编排入口。使用团队功能请同步更新 Go 服务、Connector 和 [RunWeft 工作台](integrations/agents-anywhere/README.md)。自定义团队可直接调用已接入的 Agent，无需安装五阶段平台。
+> **版本说明**　本文介绍当前源码。已发布的 [v0.2.0](https://github.com/YoungsGao/RunWeft/releases/tag/v0.2.0) 和上游原版客户端没有新版编排入口。使用团队功能请同步更新 Go 服务、Connector 和 [RunWeft 工作台](integrations/agents-anywhere/README.md)。
 
 ## 用三个 Agent 审查一个项目
 
@@ -48,11 +58,10 @@ flowchart LR
   U["手机 / Web / 桌面工作台"] <-->|"API v2 / WebSocket"| S["Go 服务端 · Gin + GORM"]
   X["已授权的 MCP 客户端"] -->|"按设备授权"| S
   S --- M[("MySQL · 会话、回执、团队运行记录")]
-  S --- R[("Redis · 租约、跨实例路由")]
-  S --- Q["可选 RabbitMQ · 统计、缩略图"]
+  S -.- R[("可选 Redis · 租约、跨实例路由")]
+  S -.- Q["可选 RabbitMQ · 统计、缩略图"]
   subgraph W["工作电脑"]
     C["Python Connector"] <-->|"SDK / Bridge / ACP"| A["Agent 与本机工作区"]
-    C -->|"可选"| P["Agent Platform · 五阶段流程"]
     B["CodeBuddy 桌面扩展"] <--> I["CodeBuddy CN 原生对话"]
   end
   S <-->|"设备 RPC / 事件摄取"| C
@@ -99,7 +108,7 @@ flowchart LR
 
 ## 启动 Go 后端
 
-已有部署请先备份 MySQL 和附件，确认没有执行中的任务。启动时服务会自动执行数据库迁移至 `007`。降级前阅读[回滚说明](docs/agent-platform.md)。
+已有部署请先备份 MySQL 和附件，确认没有执行中的任务。启动时服务会自动执行数据库迁移至 `008`。升级与降级请阅读[迁移与回滚说明](docs/team-orchestration.md#验证与升级)。
 
 首次本机试用需要 Docker Compose、Python 3.13、Git 和 Node.js 24。先按[工作台构建指南](integrations/agents-anywhere/README.md)生成 Web 静态文件，然后在 RunWeft 根目录用 PowerShell 7 执行下列命令。
 
@@ -113,7 +122,7 @@ Invoke-RestMethod http://127.0.0.1:8080/api/v2/health/ready
 
 打开 [本机工作台](http://127.0.0.1:8080/)，在首次启动后 30 分钟内用 `.secrets/setup_token` 中的口令创建首个管理员，自行设置账号和密码。后续可在「设置 → 账号 → 重置密码」修改密码。仅启动 API 和依赖时可直接运行 `docker compose up --build -d --wait`。
 
-Compose 默认只监听本机。手机或其他电脑接入前请配置 [HTTPS 与访问域名](docs/backend/d01-d09.md)。使用已有 MySQL 可参考[本机 Go 启动方式](docs/backend/s01-s07.md#本机-go--mysql)。Windows 常驻部署另见[工作站示例](docs/runweft-workstation.md)。
+默认服务列表为 `mysql` 和 `server`，就绪检查中 Redis 显示 `not_configured` 属于正常状态。Compose 只发布回环端口。手机接入请先配置 [Tailscale 私网 HTTPS](docs/deployment/private.md)，也可按 [Caddy 示例](docs/backend/d01-d09.md)配置域名。使用已有 MySQL 可参考[本机 Go 启动方式](docs/backend/s01-s07.md#本机-go--mysql)。Windows 按需启动另见[工作站示例](docs/runweft-workstation.md)。
 
 ## 连接工作电脑（Connector）
 
@@ -154,7 +163,7 @@ python scripts/lab/recovery_demo.py --runs 3
 
 | 验证对象 | 怎样验证 |
 | --- | --- |
-| Go 服务与真实依赖 | GitHub Actions 配置 MySQL、Redis、RabbitMQ，运行 `go vet ./...` 和 `go test -race -count=1 ./...`。部署作业另验 HTTPS、冻结协议、附件和恢复至新 Compose 项目。[CI 配置](.github/workflows/quality.yml) |
+| Go 服务与真实依赖 | GitHub Actions 默认使用真实 MySQL，Redis 和 RabbitMQ 的集成作业需手动勾选 `optional_services`。常规检查运行 `go vet ./...` 和 `go test -race -count=1 ./...`。部署作业另验 HTTPS、冻结协议、附件和恢复至新 Compose 项目。[CI 配置](.github/workflows/quality.yml) |
 | 团队与跨设备调用 | [验证步骤](docs/team-orchestration.md#验证与升级)使用两个独立 Connector 和确定性 ACP 程序，检查模型选择、依赖交接、停止与复用。[属性测试清单](docs/regression-properties.md)列出复发风险和对应检查。 |
 | 仓库内 Connector | 在 `connector/` 运行 `uv sync --locked`，再运行 `uv run pytest -q tests/test_acp_preparation_failure.py tests/test_ingest_recovery.py`，核对启动失败、创建修订与摄取失败后的恢复。[测试目录](connector/tests) |
 | 桌面扩展与需求页面 | 仓库根目录运行 `npm ci --prefix integrations/codebuddy-desktop` 和 `npm test`。覆盖授权目录、原生对话绑定、重复请求、部分历史、页面筛选及深链接。[扩展测试](integrations/codebuddy-desktop/bridge.test.js) · [页面测试](tests/requirements.test.mjs) |
@@ -166,8 +175,9 @@ python scripts/lab/recovery_demo.py --runs 3
 
 ## 技术文档
 
-- [构建 Web 与桌面工作台](integrations/agents-anywhere/README.md) · [Windows 常驻服务](docs/runweft-workstation.md)
-- [多智能体编排、ACP 与 MCP](docs/team-orchestration.md) · [Agent Platform 集成与迁移](docs/agent-platform.md)
+- [源码部署、私网登录与备份](docs/deployment/private.md) · [旧版 v0.2.0 安装包](docs/deployment/release.md) · [可选 Redis 与 RabbitMQ](docs/deployment/private.md#可选服务)
+- [构建 Web 与桌面工作台](integrations/agents-anywhere/README.md) · [Windows 按需启动](docs/runweft-workstation.md)
+- [多智能体编排、ACP 与 MCP](docs/team-orchestration.md)
 - [Codex 接管架构审查](docs/runweft-codex-review.md) · [回归测试矩阵](docs/regression-properties.md)
 
 - [零基础学习手册 · S01–S07](docs/learning/backend-s01-s07.md)
@@ -196,7 +206,7 @@ npm ci --prefix integrations/codebuddy-desktop
 npm run dev
 ```
 
-在 `http://127.0.0.1:4173/` 浏览作品首页，通过「技术文档」进入可搜索的需求与架构说明。
+在 `http://127.0.0.1:4173/` 浏览作品首页，通过「需求与技术方案」进入可搜索的需求与架构说明。
 
 更新内容时修改 `docs/prd/spec.md` 和 `scripts/sync-spec.mjs` 中的展示元数据，再执行：
 

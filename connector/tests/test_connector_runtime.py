@@ -1936,7 +1936,6 @@ def test_default_runtime_providers_use_new_protocol_providers() -> None:
         "minimax",
         "codebuddy",
         "mimo",
-        "ap-researcher", "ap-architect", "ap-developer", "ap-reviewer", "ap-acceptor",
     )
     assert isinstance(providers[0], CodexProvider)
     assert isinstance(providers[1], ClaudeProvider)

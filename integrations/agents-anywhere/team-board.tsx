@@ -39,7 +39,7 @@ type NodeSpec = {
   depends: string[]
   model?: string
   permission?: string
-  simulate?: boolean
+  simulate?: boolean // Legacy drafts require explicit Agent selection before a real run.
 }
 type Plan = { name: string; parallel: number; nodes: NodeSpec[] }
 type Template = { id: string; name: string; plan: Plan }
@@ -394,6 +394,9 @@ function suggest(run: Run, base: NodeSpec): Plan {
 function agent(inv: Inventory, n: NodeSpec) {
   return inv.agents.find((a) => a.connectorId === n.connectorId && a.id === n.runtimeId)
 }
+function isAcp(type?: string) {
+  return !!type && !["codex", "claude", "dsh"].includes(type)
+}
 function layers(nodes: NodeSpec[]) {
   const seen = new Set<string>()
   const result: NodeSpec[][] = []
@@ -423,22 +426,42 @@ function cleanNode(inv: Inventory, connector: string, runtime: string, cwd?: str
     depends: [],
   }
 }
-function defaultPlan(data: Inventory, props: Props): Plan {
-  const base = cleanNode(data, props.connector, props.runtime, props.cwd)
-  return {
-    name: "协作方案",
-    parallel: 2,
-    nodes: [
-      { ...base, name: "执行", instructions: "完成任务，说明结果与验证过程。" },
-      {
-        ...base,
-        id: createClientId("n"),
-        name: "复核",
-        instructions: "独立复核上一步的交付，指出风险并给出结论。",
-        depends: [base.id],
-      },
+const presets = [
+  {
+    name: "执行与复核",
+    roles: [
+      ["执行", "完成任务，说明结果与验证过程。"],
+      ["复核", "独立复核上一步的交付，指出风险并给出结论。"],
     ],
+  },
+  {
+    name: "研发交付",
+    roles: [
+      ["调研", "只读检查项目，定位相关文件、现有行为和约束，列出待验证的问题。"],
+      ["设计", "根据调研提出最小改动方案，列出目标文件、风险和可验证的验收标准。不要修改文件。"],
+      ["开发", "按方案实现目标并运行相关测试。交接改动清单、验收标准、实际测试结果和未解决的问题。"],
+      ["审查", "只读核对实际改动和测试，按严重程度列出问题、文件位置与复现方法。保留验收标准供下游核对。"],
+      ["验收", "按目标和审查意见逐项验证，不修改源码。说明通过、未通过和无法验证的项目，附上依据。"],
+    ],
+  },
+] as const
+
+function presetPlan(preset: (typeof presets)[number], base: NodeSpec): Plan {
+  const { connectorId, projectId, runtimeId, model, permission } = base
+  const ids = preset.roles.map(() => createClientId("n"))
+  return {
+    name: preset.name,
+    parallel: 2,
+    nodes: preset.roles.map(([name, instructions], i) => ({
+      id: ids[i]!,
+      connectorId, projectId, runtimeId, model, permission,
+      name, instructions,
+      depends: i ? [ids[i - 1]!] : [],
+    })),
   }
+}
+function defaultPlan(data: Inventory, props: Props): Plan {
+  return presetPlan(presets[0], cleanNode(data, props.connector, props.runtime, props.cwd))
 }
 type Draft = { plan: Plan; goal: string; activeId: string; tab: string }
 function readDraft(key: string): Draft | undefined {
@@ -461,7 +484,7 @@ export function TeamBoard(props: Props) {
   const [open, setOpen] = React.useState(false)
   const [tab, setTab] = React.useState("编排")
   const [inv, setInv] = React.useState<Inventory>({ devices: [], agents: [], projects: [] })
-  const [plan, setPlan] = React.useState<Plan>({ name: "协作方案", parallel: 2, nodes: [] })
+  const [plan, setPlan] = React.useState<Plan>({ name: presets[0].name, parallel: 2, nodes: [] })
   const [goal, setGoal] = React.useState("")
 
   const [templates, setTemplates] = React.useState<Template[]>([])
@@ -599,7 +622,21 @@ export function TeamBoard(props: Props) {
     }
   }, [open, get, tab, activeId, retry])
   function change(id: string, patch: Partial<NodeSpec>) {
-    setPlan({ ...plan, nodes: plan.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) })
+    const first = plan.nodes[0]!
+    const fillProject = id === first.id && !first.projectId && patch.projectId && !patch.connectorId
+    setPlan({
+      ...plan,
+      nodes: plan.nodes.map((n) => {
+        if (n.id === id) {
+          const next = { ...n, ...patch }
+          if (patch.runtimeId !== undefined) delete next.simulate
+          return next
+        }
+        if (fillProject && !n.projectId && n.connectorId === first.connectorId)
+          return { ...n, projectId: patch.projectId! }
+        return n
+      }),
+    })
   }
   function add(n: NodeSpec) {
     setPlan({ ...plan, nodes: [...plan.nodes, { ...n, id: createClientId("n"), depends: [] }] })
@@ -641,10 +678,38 @@ export function TeamBoard(props: Props) {
       setTab("运行")
     })
   }
+  const workers = run && !live(run.status) ? run.steps.flatMap((step) => {
+    const node = run.plan.nodes.find((n) => n.id === step.nodeId)
+    return step.sessionId && node && isAcp(agent(inv, node)?.type) &&
+      ["done", "failed", "stopped"].includes(step.status) ? [step.sessionId] : []
+  }) : []
+  function releaseWorkers() {
+    if (!confirm("释放本次任务的空闲 ACP 进程？会话记录会保留，不支持恢复的 Agent 将无法继续对话。")) return
+    void act(async () => {
+      let closed = 0
+      let failed = 0
+      for (const id of workers) {
+        try {
+          const { state } = await dashboardApi.getSessionRuntimeState(token, id)
+          const ownerGeneration = state.metadata.ownerGeneration
+          if (state.status !== "idle" || typeof ownerGeneration !== "string") continue
+          const result = await workflowApi.close(token, id, {
+            ownerGeneration,
+            closeOperationId: createClientId("close"),
+          })
+          if (result.closed) closed++
+          else failed++
+        } catch {
+          failed++
+        }
+      }
+      notify(`已释放 ${closed} 个空闲进程` + (failed ? `，${failed} 个未确认，请检查子会话。` : "。"))
+    })
+  }
   const graph = React.useMemo(() => layers(plan.nodes), [plan.nodes])
   const invalidTarget = plan.nodes.findIndex(
     (n) =>
-      !agent(inv, n) || !inv.projects.some((p) => p.connectorId === n.connectorId && p.id === n.projectId),
+      n.simulate || !agent(inv, n) || !inv.projects.some((p) => p.connectorId === n.connectorId && p.id === n.projectId),
   )
   const valid =
     ready &&
@@ -740,16 +805,33 @@ export function TeamBoard(props: Props) {
                   value=""
                   aria-label="载入方案"
                   onChange={(e) => {
+                    const preset = presets.find((p) => "preset:" + p.name === e.target.value)
+                    if (preset) {
+                      load(presetPlan(preset, plan.nodes[0]!))
+                      notify("已沿用首个角色的设备、项目、Agent 和模型设置。请核对各角色权限后再启动。")
+                      return
+                    }
                     const found = templates.find((t) => t.id === e.target.value)
                     if (found) load(found.plan)
                   }}
                 >
                   <option value="">载入方案</option>
-                  {templates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
+                  <optgroup label="内置方案 · 沿用首个角色的设置">
+                    {presets.map((p) => (
+                      <option key={p.name} value={"preset:" + p.name}>
+                        {p.name} · {p.roles.length} 个角色
+                      </option>
+                    ))}
+                  </optgroup>
+                  {templates.length > 0 && (
+                    <optgroup label="我的方案">
+                      {templates.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
                 <button
                   className={secondary}
@@ -806,18 +888,14 @@ export function TeamBoard(props: Props) {
                 </label>
                 <button
                   className={secondary}
-                  disabled={
-                    busy || !goal.trim() || !valid || agent(inv, plan.nodes[0]!)?.type.startsWith("ap-")
-                  }
+                  disabled={busy || !goal.trim() || invalidTarget === 0 || !plan.nodes.length}
                   onClick={() => start(true)}
                 >
                   <Sparkles size={14} />
                   让首个 Agent 拆解目标
                 </button>
                 <span className="text-muted-foreground">
-                  {agent(inv, plan.nodes[0]!)?.type.startsWith("ap-")
-                    ? "拆解目标需将首个节点切换为对话 Agent"
-                    : "拆解会调用模型，确认建议后再运行"}
+                  拆解会调用模型，确认建议后再运行
                 </span>
               </div>
               {graph ? (
@@ -879,12 +957,7 @@ export function TeamBoard(props: Props) {
                         <Trash2 size={14} />
                       </button>
                     </div>
-                    <div
-                      className={
-                        "grid grid-cols-2 gap-2 " +
-                        (current?.type.startsWith("ap-") ? "sm:grid-cols-4" : "sm:grid-cols-3")
-                      }
-                    >
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       <TargetSelect
                         label="设备"
                         value={n.connectorId}
@@ -900,7 +973,6 @@ export function TeamBoard(props: Props) {
                             projectId,
                             model: "",
                             permission: "",
-                            simulate: false,
                           })
                         }}
                       />
@@ -913,7 +985,7 @@ export function TeamBoard(props: Props) {
                         onChange={(projectId) =>
                           change(n.id, {
                             projectId,
-                            ...(!["codex", "claude", "dsh"].includes(current?.type ?? "") &&
+                            ...(isAcp(current?.type) &&
                             projectId !== n.projectId
                               ? { model: "" }
                               : {}),
@@ -930,27 +1002,16 @@ export function TeamBoard(props: Props) {
                             name: (a.name || a.type) + (a.status !== "running" ? " · " + a.status : ""),
                           }))}
                         onChange={(runtimeId) =>
-                          change(n.id, { runtimeId, model: "", permission: "", simulate: false })
+                          change(n.id, { runtimeId, model: "", permission: "" })
                         }
                       />
-                      {current?.type.startsWith("ap-") ? (
-                        <label className="flex items-center gap-1 text-xs">
-                          <input
-                            type="checkbox"
-                            checked={n.simulate || false}
-                            onChange={(e) => change(n.id, { simulate: e.target.checked })}
-                          />
-                          五阶段模拟
-                        </label>
-                      ) : (
-                        <AgentSettings
-                          key={JSON.stringify([n.connectorId, n.runtimeId, n.projectId])}
-                          catalogFor={catalogFor}
-                          node={n}
-                          codex={current?.type === "codex"}
-                          change={(patch) => change(n.id, patch)}
-                        />
-                      )}
+                      <AgentSettings
+                        key={JSON.stringify([n.connectorId, n.runtimeId, n.projectId])}
+                        catalogFor={catalogFor}
+                        node={n}
+                        codex={current?.type === "codex"}
+                        change={(patch) => change(n.id, patch)}
+                      />
                     </div>
                     <textarea
                       className={field + " w-full resize-y"}
@@ -1152,6 +1213,11 @@ export function TeamBoard(props: Props) {
                       </section>
                     )
                   })}
+                  {workers.length > 0 && (
+                    <button className="text-xs text-muted-foreground hover:underline" disabled={busy} onClick={releaseWorkers}>
+                      释放空闲 ACP 进程
+                    </button>
+                  )}
                 </>
               )}
             </>
@@ -1264,7 +1330,9 @@ export function TeamBoard(props: Props) {
                   : !graph
                     ? "请解除循环依赖"
                     : invalidTarget >= 0
-                      ? "请为第 " + (invalidTarget + 1) + " 个角色选择可用的 Agent 和项目"
+                      ? plan.nodes[invalidTarget]?.simulate
+                        ? "旧版模拟已停用。请为第 " + (invalidTarget + 1) + " 个角色重新选择 Agent，启动后会真实执行。"
+                        : "请为第 " + (invalidTarget + 1) + " 个角色选择可用的 Agent 和项目"
                       : "请填写角色名称"
                 : "服务端持续执行。依赖输出会发送至下游设备，模型调用可能产生费用。"}
             </span>

@@ -20,7 +20,7 @@ import (
 //go:embed schema/*.sql
 var migrations embed.FS
 
-const schemaVersion = "007_orchestration.sql"
+const schemaVersion = "008_retire_workflows.sql"
 
 func SchemaVersion() string { return schemaVersion }
 

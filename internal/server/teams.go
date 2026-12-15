@@ -23,7 +23,8 @@ type teamNode struct {
 	Depends      []string `json:"depends"`
 	Model        string   `json:"model,omitempty"`
 	Permission   string   `json:"permission,omitempty"`
-	Simulate     bool     `json:"simulate,omitempty"`
+	// Never silently turn an old simulation request into a paid invocation.
+	LegacySimulation bool `json:"simulate,omitempty"`
 }
 type teamPlan struct {
 	Name     string     `json:"name"`
@@ -133,6 +134,9 @@ func checkTargets(db *gorm.DB, owner string, plan teamPlan) error {
 	// Keep connector, project and runtime paired even when IDs repeat on other devices.
 	keys := make([][]any, 0, len(plan.Nodes))
 	for _, n := range plan.Nodes {
+		if n.LegacySimulation {
+			return problem(422, "invalid_simulation", "旧版模拟已停用，请重新选择 Agent 后确认真实运行")
+		}
 		keys = append(keys, []any{n.Connector, n.Project, n.Runtime})
 	}
 	var targets []struct{ ConnectorID, ProjectID, RuntimeID, RuntimeType string }
@@ -153,9 +157,6 @@ func checkTargets(db *gorm.DB, owner string, plan teamPlan) error {
 		}
 		if n.Permission != "" && t != "codex" {
 			return problem(422, "invalid_permission", "当前实例不支持团队权限设置")
-		}
-		if n.Simulate && !strings.HasPrefix(t, "ap-") {
-			return problem(422, "invalid_simulation", "仅 Agent Platform 支持模拟")
 		}
 	}
 	return nil
@@ -373,12 +374,6 @@ func (s *Server) getTeam(ctx context.Context, owner, id string) (teamRun, error)
 	}
 	for _, child := range sessions {
 		state := s.currentLive(child).state
-		if state == nil && strings.HasPrefix(child.RuntimeType, "ap-") {
-			state, err = s.durableAPState(ctx, child)
-			if err != nil {
-				return row, err
-			}
-		}
 		for i := range row.Steps {
 			st := &row.Steps[i]
 			if ptrText(st.SessionID) != child.ID {

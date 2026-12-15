@@ -15,19 +15,6 @@ import (
 // Commit the first real turn boundary in the same transaction as timeline ingress.
 // A later manual follow-up in the child session must not release a failed branch.
 func recordTeamEnd(tx *gorm.DB, row session, outcome string) error {
-	if strings.HasPrefix(row.RuntimeType, "ap-") {
-		var state agentPlatformSessionState
-		err := tx.Take(&state, "session_id = ?", row.ID).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if state.Stage != "DONE" && state.Stage != "ABORTED" {
-			return nil
-		}
-		if state.Stage == "ABORTED" {
-			outcome = "interrupted"
-		}
-	}
 	return tx.Model(&teamStep{}).Where("session_id = ? AND outcome = ''", row.ID).UpdateColumns(map[string]any{"outcome": outcome, "end_seq": row.Sequence + 1}).Error
 }
 
@@ -361,9 +348,6 @@ func (s *Server) executeTeam(job teamWork) {
 	if len(selections) > 0 {
 		params["selections"] = selections
 	}
-	if n.Simulate {
-		params["runtimeOptions"] = gin.H{"agentPlatform": gin.H{"simulation": true}}
-	}
 	result, err := s.deviceRPC(ctx, row.ConnectorID, "session.create", params, 60*time.Second)
 	if err != nil || !bindingOK(row, result) {
 		finish("unknown", "提交结果未知，请核对子会话，系统不会重复提交", "")
@@ -371,7 +355,7 @@ func (s *Server) executeTeam(job teamWork) {
 	}
 	if result["ok"] == false {
 		status := "failed"
-		if result["code"] == "agent_platform_unavailable" || result["code"] == "operation_outcome_unknown" {
+		if result["code"] == "operation_outcome_unknown" {
 			status = "unknown"
 		}
 		finish(status, jsonText(result["code"])+" "+jsonText(result["message"]), "")

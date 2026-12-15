@@ -245,7 +245,7 @@ func TestMySQLToolGrants(t *testing.T) {
 	}
 }
 
-func TestMySQLTeamRestartAndGate(t *testing.T) {
+func TestMySQLTeamRestartAndFailedDependency(t *testing.T) {
 	a := newTestApp(t, true)
 	auth := a.signup(t, "team-restart@example.org")
 	dev, first := teamDevice(t, a, auth.AccessToken)
@@ -253,24 +253,17 @@ func TestMySQLTeamRestartAndGate(t *testing.T) {
 	next.ID = "b"
 	next.Depends = []string{"a"}
 	plan := teamPlan{Name: "restart", Parallel: 1, Nodes: []teamNode{first, next}}
-	run, err := a.submitTeam(t.Context(), auth.UserID, teamRequest{plan, "gate", "restart"})
+	run, err := a.submitTeam(t.Context(), auth.UserID, teamRequest{plan, "restart test", "restart"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.Server.Close()
 	sid := "sess_team_restart"
-	child, err := a.createPlatformSession(a.db, dev.id, "ap-researcher", "ap-researcher", auth.UserID, first.Project, sid, "AP", "native")
+	child, err := a.createPlatformSession(a.db, dev.id, "codex", first.Runtime, auth.UserID, first.Project, sid, "writer", "native")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := a.db.Model(&teamStep{}).Where("run_id=? AND node_id=?", run.ID, "a").Updates(map[string]any{"status": "running", "session_id": sid}).Error; err != nil {
-		t.Fatal(err)
-	}
-	state := agentPlatformSessionState{SessionID: sid, RunID: "native", SourceVersion: 1, Stage: "AWAITING_HUMAN"}
-	if err := a.db.Create(&state).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := recordTeamEnd(a.db, child, "completed"); err != nil {
 		t.Fatal(err)
 	}
 	restart, err := New(t.Context(), a.db, a.config, a.log)
@@ -283,10 +276,7 @@ func TestMySQLTeamRestartAndGate(t *testing.T) {
 	}
 	var step teamStep
 	if err := a.db.Take(&step, "session_id=?", sid).Error; err != nil || step.Outcome != "" || step.Status != "running" {
-		t.Fatalf("human checkpoint treated as completion: %+v %v", step, err)
-	}
-	if err := a.db.Model(&state).Update("stage", "ABORTED").Error; err != nil {
-		t.Fatal(err)
+		t.Fatalf("restart treated an unfinished turn as completed: %+v %v", step, err)
 	}
 	if err := recordTeamEnd(a.db, child, "interrupted"); err != nil {
 		t.Fatal(err)

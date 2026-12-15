@@ -93,6 +93,46 @@ const { chromium } = require(process.env.AA_TEST_PLAYWRIGHT || "playwright-core"
     await d.getByText("merged-proof").waitFor()
     console.log("PASS ACP workspace model and effort sent to agent")
     await btn("编排").click()
+    const preset = d.getByLabel("载入方案")
+    const project = await d.getByLabel("项目", { exact: true }).first().inputValue()
+    const posts = []
+    p.on("request", (req) => {
+      if (req.method() === "POST" && req.url().endsWith("/teams/runs")) posts.push(req.postDataJSON())
+    })
+    await preset.selectOption({ label: "研发交付 · 5 个角色" })
+    assert.equal(await d.getByLabel("团队目标").inputValue(), "verify user workflow")
+    const roles = ["调研", "设计", "开发", "审查", "验收"]
+    for (const [i, role] of roles.entries()) {
+      assert.equal(await d.getByLabel("角色 " + (i + 1), { exact: true }).inputValue(), role)
+      assert.equal(await d.getByLabel("项目", { exact: true }).nth(i).inputValue(), project)
+    }
+    assert.equal(posts.length, 0, "loading a preset started a run")
+    await d.getByLabel("职责 2").fill("核对调研记录，提出最小修改方案。")
+    await btn("启动团队").click()
+    await d.getByText("5 / 5").waitFor({ timeout: 40000 })
+    assert.equal(posts.length, 1)
+    const { nodes } = posts[0].plan
+    assert.deepEqual(nodes.map((n) => n.name), roles)
+    assert.equal(nodes[1].instructions, "核对调研记录，提出最小修改方案。")
+    for (const [i, n] of nodes.entries()) {
+      assert.equal(n.connectorId, opts[0])
+      assert.equal(n.runtimeId, nodes[0].runtimeId)
+      assert.equal(n.model, nodes[0].model)
+      assert.deepEqual(n.depends, i ? [nodes[i - 1].id] : [])
+      assert.ok(!("simulate" in n))
+    }
+    p.once("dialog", (dialog) => dialog.dismiss())
+    await btn("释放空闲 ACP 进程").click()
+    p.once("dialog", (dialog) => dialog.accept())
+    await btn("释放空闲 ACP 进程").click()
+    await d.getByText("已释放 5 个空闲进程。").waitFor()
+    await d.locator("summary").last().click()
+    await d.getByText("branch-proof", { exact: true }).last().waitFor()
+    await btn("编排").click()
+    await preset.selectOption({ label: "执行与复核 · 2 个角色" })
+    assert.equal(await d.getByLabel("角色 2").inputValue(), "复核")
+    assert.equal(await d.getByRole("checkbox", { checked: true }).count(), 1)
+    console.log("PASS editable delivery preset executed with one local agent")
     const planner = Date.now()
     await btn("让首个 Agent 拆解目标").click()
     await btn("载入建议并编辑").click({ timeout: 20000 })

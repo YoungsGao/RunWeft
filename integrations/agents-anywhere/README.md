@@ -1,6 +1,6 @@
 # 构建 RunWeft 工作台
 
-新版 Web 和桌面工作台共用编排、Agent Platform、消息操作和投递记录组件。客户端补丁基于 [Agents Anywhere 98dd0e6e](https://github.com/anywhere-labs/Agents-Anywhere/tree/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008)。构建普通多智能体团队只需完成下面的客户端步骤。
+新版 Web 和桌面工作台共用团队编排、消息操作和投递记录组件。客户端补丁基于 [Agents Anywhere 98dd0e6e](https://github.com/anywhere-labs/Agents-Anywhere/tree/98dd0e6e5ddc1c5d1b35e1aaea6b5d00bdfd7008)。
 
 ## 1. 准备源码
 
@@ -15,7 +15,7 @@ python scripts/prepare-workbench.py ../Agents-Anywhere
 if ($LASTEXITCODE) { throw '请检查上游版本和工作区状态' }
 ~~~
 
-[准备脚本](../../scripts/prepare-workbench.py)先校验 [client.patch](client.patch)，再应用修改、复制四个共享组件到两个工作台。加 `--check` 可只做检查。脚本会拒绝覆盖已有组件，同一份源码只运行一次。
+[准备脚本](../../scripts/prepare-workbench.py)先校验 [client.patch](client.patch)，再应用修改、复制三个共享组件到两个工作台。加 `--check` 可只做检查。脚本会拒绝覆盖已有组件，同一份源码只运行一次。
 
 ## 2. 构建 Web
 
@@ -38,19 +38,12 @@ try {
 
 将上一步的目录改为 `../Agents-Anywhere/desktop-workbench/renderer`。构建前额外设置 `$env:NEXT_PUBLIC_RUNWEFT_REMOTE_CLIENT = '1'`，由独立服务维护 Connector。生成的 `out` 是渲染页面，运行时需要兼容的 Electron 客户端。用 `WORKBENCH_WEB_OUT_DIR` 指向导出目录，`WORKBENCH_API_ORIGIN` 指向 Go 服务地址。参见[启动脚本](../../deploy/windows/Start-AgentsAnywhere.ps1)和[常驻部署示例](../../docs/runweft-workstation.md)。
 
-## 4. 可选的 Agent Platform 五阶段流程
+使用独立 Connector 时，桌面登录页会显示已配置的服务器地址。确认地址后，输入与网页版相同的邮箱和密码。只有 HTTPS 地址和本机回环地址支持密码登录。普通桌面构建仍通过浏览器授权。
 
-此流程还需要独立的 Agent Platform 源码。已验证基线为 `06f5bc68f38d401855af1313608d2f259fd216c2`。在该项目的干净副本上应用 [platform.patch](platform.patch)，再按[平台文档](../../docs/agent-platform.md)配置机器接口和五个实例。
-
-~~~powershell
-$patch = (Resolve-Path integrations/agents-anywhere/platform.patch).Path
-git -C ../agent-platform apply --check $patch
-if ($LASTEXITCODE) { throw '请检查平台版本和工作区状态' }
-git -C ../agent-platform apply $patch
-~~~
+在 Windows 上切换服务器前，先完全退出桌面客户端。备份 `%APPDATA%\Agents Anywhere\desktop-server.json`。如果文件已保存旧地址，客户端会优先读取它。将其中的 `serverUrl`、`oauthWebOrigin` 和启动脚本的 `WORKBENCH_API_ORIGIN` 设为同一个新服务地址，再启动客户端。切换地址不会迁移旧数据，保留的本机服务可通过浏览器单独访问。
 
 ## 验收
 
-- 按[团队测试步骤](../../docs/team-orchestration.md#验证与升级)运行双设备测试。分别让 `AA_TEST_TEAM_WEB` 指向两个工作台的导出目录。
+- 按[团队测试步骤](../../docs/team-orchestration.md#验证与升级)运行双设备测试。确认默认执行与复核、研发交付和自定义方案使用同一套编辑器。分别让 `AA_TEST_TEAM_WEB` 指向两个工作台的导出目录。
 - 手动检查默认模型、指定模型和推理强度。换项目后检查 ACP 目录，打开子会话修改强度，再发一条消息。
 - 调整文件预览宽度，检查键盘操作、折叠和恢复。两个工作台使用 `react-resizable-panels` 4.24.1。

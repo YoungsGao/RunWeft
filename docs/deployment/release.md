@@ -16,7 +16,7 @@
 
 发布页还提供 Agents Anywhere v2.2.0 的原版 Android、Windows 和 macOS 客户端安装包，可选用。客户端的版本和授权见 `UPSTREAM-CLIENTS.txt`。
 
-> 本页的 v0.2.0 安装包不含自定义团队、MCP 授权和新版模型选择。使用这些功能请按[源码部署步骤](https://github.com/YoungsGao/RunWeft#启动-go-后端)同步升级 Go 服务、Connector 和[工作台](https://github.com/YoungsGao/RunWeft/blob/main/integrations/agents-anywhere/README.md)。更新前先备份数据库和附件，核对[迁移与回滚顺序](https://github.com/YoungsGao/RunWeft/blob/main/docs/agent-platform.md)。
+> 本页的 v0.2.0 安装包不含自定义团队、MCP 授权和新版模型选择。使用这些功能请按[源码部署步骤](https://github.com/YoungsGao/RunWeft#启动-go-后端)同步升级 Go 服务、Connector 和[工作台](https://github.com/YoungsGao/RunWeft/blob/main/integrations/agents-anywhere/README.md)。更新前先备份数据库和附件，核对[迁移与回滚顺序](https://github.com/YoungsGao/RunWeft/blob/main/docs/team-orchestration.md#验证与升级)。
 
 ## 1. 选定访问地址
 
@@ -28,7 +28,7 @@
 
 ### Linux 服务器
 
-服务器需要 Docker Engine、Docker Compose **v2.24.4 或更新版本**以及 Python 3。运行 `docker version` 确认当前账号能连接 Docker。运行 `uname -m`，`x86_64` 选 `amd64`，`aarch64` 选 `arm64`。首次启动会从镜像仓库下载 MySQL、Redis 和 Caddy。RunWeft 与 Web 已在发布包的镜像中。[Docker Compose 安装方式](https://docs.docker.com/compose/install/linux/)
+服务器需要 Docker Engine、Docker Compose **v2.24.4 或更新版本**以及 Python 3。运行 `docker version` 确认当前账号能连接 Docker。运行 `uname -m`，`x86_64` 选 `amd64`，`aarch64` 选 `arm64`。v0.2.0 首次启动会从镜像仓库下载 MySQL、Redis 和 Caddy。当前 [main 分支源码部署](https://github.com/YoungsGao/RunWeft/blob/main/docs/deployment/private.md) 默认只启动 Go 和 MySQL。RunWeft 与 Web 已在发布包的镜像中。[Docker Compose 安装方式](https://docs.docker.com/compose/install/linux/)
 
 ```bash
 mkdir -p ~/runweft-install

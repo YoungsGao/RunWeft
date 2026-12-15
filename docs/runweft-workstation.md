@@ -1,24 +1,67 @@
-# RunWeft 本机工作台
+# RunWeft Windows 执行端
 
-本文以 Windows 和 WSL 上已配置的单用户工作站为例。端口、设备名、计划任务和快捷方式均为示例配置。首次部署从[服务端启动说明](../README.md#启动-go-后端)开始。只使用自定义团队可直接查看[多智能体编排](team-orchestration.md)。
+这里以 Windows 单用户工作站为例。端口、计划任务和快捷方式均为示例配置。首次部署从[服务端启动说明](../README.md#启动-go-后端)开始。
 
-## 使用五阶段流程
+## 首次配置
 
-1. 用[桌面启动脚本](../deploy/windows/Start-AgentsAnywhere.ps1)加载新版工作台，或打开[本机网页](http://127.0.0.1:18090/)。使用部署时创建的账号登录。在「设置 → 账号 → 重置密码」输入两次至少 8 个字符的新密码，点「保存密码」。当前浏览器保持登录，其他客户端需重新登录。
-2. 新建任务，选择已配对设备和已登记的 Git 项目，选择任一 Agent Platform 入口，展开「编排团队」。首次建议勾选「模拟演练」。可以填写“检查登录表单在手机上的可用性，保留现有校验，列出验收结果”。真实模式是默认值，会调用配置的模型。
-3. 调研可选 Antigravity、Codex、Claude，架构可选 Claude 或 Codex。开发由 Codex 负责，项目检查通过后由隔离的 Codex 审查，最后交给 Antigravity 验收。各入口都启动完整流程。可以分别写交付要求、设置 Claude 美元预算、命名并保存方案。预算仅针对 Claude。方案保存在当前客户端本地，按连接器区分。桌面和浏览器各自保存。
-4. 碰到等待人工确认的阶段，在会话里补充信息继续。已完成或已中止的任务可通过新建任务复用团队。
-5. 正式运行使用已提交的 Git HEAD。项目检查从已提交的 `ap.project.toml` 或 WSL 的 `$AP_HOME/projects/<仓库名>.toml` 读取，命令在 WSL 工作区执行。只运行可信项目。浏览器或 API 验收需要配置应用启动方式。下面是配置示例。
+已配对并能打开桌面工作台的电脑直接跳到[开始任务](#开始任务)。只用浏览器且可以访问服务器 HTTPS 地址的用户，按 [Connector 指南](../connector/README.md)启动即可。下文介绍通过 SSH 按需启动的桌面方案。需要 PowerShell 7、Windows OpenSSH、uv、Python 3.13 和兼容的 Agents Anywhere 桌面程序。
 
-~~~toml
-[project]
-test = "python3 -m unittest discover -v"
+1. 按[私网部署指南](deployment/private.md)准备服务器，确认远端回环端口 18090 可用。设置 SSH 别名，核对主机指纹，再确认无需交互即可登录。若已有 Connector 在执行任务，先等任务结束。不要让桌面自带的执行端与独立 Connector 同时运行。
+2. 从仓库根目录执行以下命令。示例使用独立配置目录，保留已有 host.json。首次使用时，在 host.json 填入 CLI、桌面程序的绝对路径和实际 SSH 别名。若未配置共享 Codex 服务，请移除可选的 codex 键及相邻多余逗号。
 
-[app]
-start = "python3 -m http.server {port} --bind 127.0.0.1"
-ready_url = "http://127.0.0.1:{port}/"
-ready_timeout_s = 15
+~~~powershell
+$base = "$env:LOCALAPPDATA\RunWeft"
+$root = "$base\service"
+$bin = "$PWD\connector\.venv\Scripts"
+uv sync --locked --project connector
+if ($LASTEXITCODE) { throw '安装 Connector 失败' }
+New-Item -Type Directory -Force -Path $root,"$base\cpu" | Out-Null
+Copy-Item deploy/windows/*.ps1,deploy/windows/runweft_host.py -Destination $root
+if (!(Test-Path "$root\host.json")) { Copy-Item deploy/windows/host.example.json "$root\host.json" }
+notepad.exe "$root\host.json"
 ~~~
+
+3. 按[桌面构建步骤](../integrations/agents-anywhere/README.md#3-可选的-windows-桌面工作台)启用独立执行端模式，将渲染器 out 目录的内容放到 service\desktop，确保其中直接包含 index.html。已在运行的桌面程序须完全退出后再从新入口打开。
+4. 在同一 PowerShell 窗口注册当前用户的计划任务。下例不带启动触发器，任务已存在时应先检查其操作路径，避免重复注册。
+
+~~~powershell
+$name = 'RunWeft Workstation'
+$action = New-ScheduledTaskAction -Execute "$bin\pythonw.exe" -Argument ('"{0}\runweft_host.py"' -f $root) -WorkingDirectory $root
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
+if (!(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue)) {
+    Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings
+}
+& "$root\Start-AgentsAnywhere.ps1"
+~~~
+
+5. 等脚本建立隧道并检查就绪状态，最长等待约 90 秒。桌面自托管地址使用 http://127.0.0.1:18091 ，用已创建的服务器账号登录。首次配对可在同一 PowerShell 执行下列命令，再在已登录的网页「设备 → ＋ → 使用配对码」输入六位码。配对文件存在时先检查原绑定。
+
+~~~powershell
+$config = "$base\cpu\connector.json"
+if (!(Test-Path $config)) {
+    & "$bin\anywhere-cli.exe" pair http://127.0.0.1:18091 --config $config --no-start
+}
+~~~
+
+后台任务会检测配对文件并启动 Connector。将桌面快捷方式的目标设为 PowerShell 7 的 pwsh.exe，参数使用下面这一行。直接点击原程序的 exe 会绕过启动脚本。
+
+~~~text
+-NoProfile -WindowStyle Hidden -File "%LOCALAPPDATA%\RunWeft\service\Start-AgentsAnywhere.ps1"
+~~~
+
+### 历史同步
+
+Connector 的 syncExistingOnConnect 默认开启。配对前请确认该 Windows 用户可见的原生会话允许同步到目标服务器。原生扫描需要时间，完成后检查会话列表、所属项目和设备。打开历史会话后，按需选择「接管」。能否发送、中断或修改模型由原窗口和运行时能力决定。
+
+如果历史缺失，依次核对登录地址、工作台账号、配对文件、Windows 用户、原生 Agent 目录及日志。同步只覆盖支持且能读取的原生来源。其他服务器保存的账号、团队进度、附件和独立历史需通过原服务器的数据库及文件备份恢复。保留原有数据目录，避免用重新配对反复生成设备。
+
+## 开始任务
+
+1. 登录 Windows 后，先通过[启动脚本](../deploy/windows/Start-AgentsAnywhere.ps1)打开 Agents Anywhere。隧道连接后也可访问[电脑网页版](http://127.0.0.1:18091/)。
+2. 在「新会话」选择已配对的设备、项目和 Agent。简单任务可以直接发送。
+3. 需要协作时打开[多智能体编排](team-orchestration.md)。默认执行后复核。需要完整研发分工时，在「载入方案」选择「研发交付」，核对角色和权限再启动。
 
 ## 接管 Codex
 
@@ -49,7 +92,12 @@ ready_timeout_s = 15
 
 ## 运行与维护
 
-当前 Windows 用户登录时，计划任务 `RunWeft Workstation` 启动后台守护程序，约每 5 秒检查一次进程。关闭桌面窗口不会关闭服务。注销、休眠、关机会影响可用性。服务仅监听本机。Go 使用 18090，MySQL 使用 33190，WSL Agent Platform 使用 38012，共享 Codex 使用 39121 并校验令牌。默认关闭公开注册。连接器会把本地 Codex 历史同步到本机数据库。
+工作站连接远端的 Go 和 MySQL 服务。桌面快捷方式通过 PowerShell 7 运行启动脚本，按需启动计划任务 `RunWeft Workstation`。任务使用当前用户的交互式令牌，允许手动运行，无登录触发器，已运行时忽略重复请求。关闭客户端后执行端仍在线。注销或关机后，再次打开客户端才能在手机上调用这台电脑。
+
+- 将 [host.example.json](../deploy/windows/host.example.json) 另存为 `%LOCALAPPDATA%\RunWeft\service\host.json`。填写受信任的 SSH 别名和实际程序路径。SSH 需支持无交互连接，并提前确认服务器主机密钥。
+- 计划任务使用 Connector 的虚拟环境运行 [runweft_host.py](../deploy/windows/runweft_host.py)。它每 5 秒检查 SSH 通道和执行端，把电脑回环端口 18091 转发到服务器回环端口 18090。手机通过服务器的 Tailscale HTTPS 地址访问。
+- 桌面端静态资源放在 `service\desktop`。按[工作台构建指南](../integrations/agents-anywhere/README.md)启用独立 Connector 模式。配对信息保存在相邻的 `cpu\connector.json`，历史同步状态在 `cpu\agent-data`。
+- 可选的共享 Codex 服务监听本机 39121 并校验 `service\secrets\codex` 中的令牌。不使用时可省略 `codex`。升级前请备份服务器数据库、附件与配置，并保留本机配对身份。
 
 ~~~powershell
 $root = "$env:LOCALAPPDATA\RunWeft\service"
@@ -58,12 +106,4 @@ Get-ScheduledTask -TaskName 'RunWeft Workstation'
 Get-Content "$root\logs\connector.log" -Tail 20
 ~~~
 
-当前部署使用本目录同级的 `host.json` 描述本机依赖，示例见 [host.example.json](../deploy/windows/host.example.json)。守护程序依赖原有 Connector 虚拟环境、WSL 发行版、Agent Platform 源码及模型登录。移动这些目录或升级 Codex 后需重新检查。MySQL 文件位于 `service\data`，执行状态在 WSL 的 `$AP_HOME/ap.db`。备份时对运行中的 MySQL 使用一致性转储，对 SQLite 使用在线备份。建议将旧版桌面快捷方式及配置备份至 `service\backup`，恢复前先确保只有一个连接器拥有设备。
-
-## 多智能体编排
-
-新会话页面可进入[多智能体编排](team-orchestration.md)，创建跨设备团队、保存角色并管理 MCP 授权。
-
-## 客户端和平台源码
-
-[工作台构建指南](../integrations/agents-anywhere/README.md)列出了两份补丁的基线、构建命令和验收步骤。桌面端使用 `service/desktop`，Web 使用 `service/web`。Agent Platform 的数据库迁移和设备导入见[集成说明](agent-platform.md)。
+检查结果中的 `Agents` 显示运行中实例数与启用实例数。旧流程数据见[迁移与回滚说明](team-orchestration.md#验证与升级)。

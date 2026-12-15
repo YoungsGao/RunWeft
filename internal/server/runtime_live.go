@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/YoungsGao/agents-anywhere-go/internal/devicechannel"
-	"github.com/YoungsGao/agents-anywhere-go/internal/runtimes"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -300,11 +299,6 @@ func (s *Server) storeState(row session, peer *devicechannel.Peer, raw map[strin
 	catalogUpdates := make(map[string]any, 2)
 	changed := s.updateLive(row, peer, func(p *liveParts) bool {
 		sourceRevision := max(valueNumber(raw["revision"]), valueNumber(raw["updatedSeq"]))
-		if _, ok := runtimes.APDisplayName(row.RuntimeType); ok {
-			if revision, valid := safeRevision(objectValue(raw["metadata"])["ap_version"]); valid {
-				sourceRevision = revision + 1
-			}
-		}
 		if sourceRevision > 0 && sourceRevision < p.sourceStateRevision {
 			return false
 		}
@@ -511,9 +505,6 @@ func (s *Server) effectiveCapabilities(row session, raw map[string]any) map[stri
 		})
 	}
 	queueSupported := flag(best["session.send_message"], "supported")
-	if _, ok := runtimes.APDisplayName(row.RuntimeType); ok {
-		queueSupported = false
-	}
 	queueAvailable := queueSupported && online && row.ArchivedAt == nil && row.SourceAvailability == "available"
 	var queueReason any
 	switch {
@@ -611,40 +602,23 @@ func (s *Server) fetchNotices(ctx context.Context, row session, peer *devicechan
 }
 
 func (s *Server) snapshotLive(parent context.Context, row session) liveParts {
-	saved, _ := s.durableAPState(parent, row)
 	peer := s.hub.OnlinePeer(row.ConnectorID)
 	if peer == nil {
-		return liveParts{state: saved}
+		return liveParts{}
 	}
 	ctx, cancel := context.WithTimeout(parent, 1200*time.Millisecond)
 	defer cancel()
 	var wg sync.WaitGroup
-	if saved == nil {
-		wg.Go(func() { _ = s.fetchState(ctx, row, peer) })
-	}
+	wg.Go(func() { _ = s.fetchState(ctx, row, peer) })
 	wg.Go(func() { _, _ = s.fetchCapabilities(ctx, row, peer) })
 	wg.Go(func() { _, _ = s.fetchNotices(ctx, row, peer) })
 	wg.Wait()
-	live := s.currentLive(row)
-	if live.state == nil || saved != nil &&
-		valueNumber(objectValue(saved["metadata"])["ap_version"]) > valueNumber(objectValue(live.state["metadata"])["ap_version"]) {
-		live.state = saved
-	}
-	return live
+	return s.currentLive(row)
 }
 
 func (s *Server) sessionState(c *gin.Context) {
 	row, ok := s.loadSession(c)
 	if !ok {
-		return
-	}
-	saved, err := s.durableAPState(c.Request.Context(), row)
-	if err != nil {
-		s.databaseError(c, err)
-		return
-	}
-	if saved != nil {
-		c.JSON(200, gin.H{"state": saved, "serverTime": nowISO()})
 		return
 	}
 	peer := s.hub.OnlinePeer(row.ConnectorID)

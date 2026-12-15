@@ -1016,6 +1016,13 @@ class SessionService:
             raise AcpError("owner_changed", "关闭操作所属执行者已变化。")
         context = self.sessions.get(session_id)
         if context:
+            # A follow-up may have started since the caller last read the state.
+            if (
+                session_id in self.active_runs
+                or binding.foreground in {"running", "requires_action", "cancelling"}
+                or self.interactions.has_open(context["scopeId"])
+            ):
+                raise AcpError("session_busy", "会话仍在执行或等待输入，无法释放进程。")
             with self.store.transaction():
                 self._save_binding(
                     binding.observe(binding.connection_generation, attachment="closing")
