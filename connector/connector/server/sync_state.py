@@ -3,12 +3,12 @@ from __future__ import annotations
 import copy
 import json
 import os
-import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from connector.core.json_kv import write_json_atomic
 from connector.paths import connector_data_dir
 from connector.time import utc_now
 
@@ -185,28 +185,7 @@ class JsonSyncStateStore(SyncStateStore):
         return document
 
     def _write(self, document: dict[str, Any]) -> None:
-        temporary_path: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.path.parent,
-                prefix=f".{self.path.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as temporary:
-                temporary_path = Path(temporary.name)
-                json.dump(
-                    document, temporary, ensure_ascii=False, indent=2, sort_keys=True
-                )
-                temporary.write("\n")
-                temporary.flush()
-                os.fsync(temporary.fileno())
-            temporary_path.chmod(0o600)
-            os.replace(temporary_path, self.path)
-        finally:
-            if temporary_path is not None and temporary_path.exists():
-                temporary_path.unlink()
+        write_json_atomic(self.path, document)
 
 
 def _copy_optional_dict(value: Any) -> dict[str, Any] | None:

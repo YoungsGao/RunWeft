@@ -343,15 +343,15 @@ class ClaudeMessageProjector:
 
 
 def message_role(message: Any) -> str | None:
-    raw_role = _extract(message, "role")
+    raw_role = message_field(message, "role")
     if isinstance(raw_role, str) and raw_role:
         return raw_role
-    nested = _extract(message, "message")
+    nested = message_field(message, "message")
     if isinstance(nested, Mapping):
         raw_nested_role = nested.get("role")
         if isinstance(raw_nested_role, str) and raw_nested_role:
             return raw_nested_role
-    raw_type = _extract(message, "type")
+    raw_type = message_field(message, "type")
     if isinstance(raw_type, str) and raw_type:
         return raw_type
     return {
@@ -365,15 +365,15 @@ def message_text(message: Any) -> str | None:
     text = _content_text(_message_content(message))
     if text:
         return text
-    result = _extract(message, "result")
+    result = message_field(message, "result")
     return result if isinstance(result, str) and result else None
 
 
 def is_task_notification_message(message: Any) -> bool:
-    origin = _extract(message, "origin")
+    origin = message_field(message, "origin")
     if (
-        _extract(message, "subtype") == "task_notification"
-        or _extract(origin, "kind") == "task-notification"
+        message_field(message, "subtype") == "task_notification"
+        or message_field(origin, "kind") == "task-notification"
     ):
         return True
     if message_role(message) != "user":
@@ -397,12 +397,12 @@ def is_synthetic_control_message(message: Any) -> bool:
 
 
 def message_model(message: Any) -> str | None:
-    nested = _extract(message, "message")
+    nested = message_field(message, "message")
     if isinstance(nested, Mapping):
-        value = _extract(nested, "model")
+        value = message_field(nested, "model")
         if isinstance(value, str) and value:
             return value
-    value = _extract(message, "model")
+    value = message_field(message, "model")
     return value if isinstance(value, str) and value else None
 
 
@@ -411,10 +411,10 @@ def message_tool_blocks(message: Any) -> tuple[ClaudeToolBlock, ...]:
     if not isinstance(content, list | tuple):
         return ()
     parent_tool_use_id = _string(
-        _extract(message, "parent_tool_use_id", "parentToolUseId")
+        message_field(message, "parent_tool_use_id", "parentToolUseId")
     )
     result_metadata = _mapping(
-        without_inline_media(_extract(message, "tool_use_result", "toolUseResult"))
+        without_inline_media(message_field(message, "tool_use_result", "toolUseResult"))
     )
     blocks: list[ClaudeToolBlock] = []
     for block in content:
@@ -424,12 +424,12 @@ def message_tool_blocks(message: Any) -> tuple[ClaudeToolBlock, ...]:
                 ClaudeToolBlock(
                     block_type="tool_use",
                     tool_use_id=_string(
-                        _extract(block, "id", "tool_use_id", "toolUseId")
+                        message_field(block, "id", "tool_use_id", "toolUseId")
                     )
                     or _stable_id("tool", repr(block)),
-                    tool_name=_string(_extract(block, "name", "tool_name", "toolName"))
+                    tool_name=_string(message_field(block, "name", "tool_name", "toolName"))
                     or "tool",
-                    tool_input=_extract(block, "input", "tool_input", "toolInput")
+                    tool_input=message_field(block, "input", "tool_input", "toolInput")
                     or {},
                     parent_tool_use_id=parent_tool_use_id,
                 )
@@ -438,12 +438,12 @@ def message_tool_blocks(message: Any) -> tuple[ClaudeToolBlock, ...]:
             blocks.append(
                 ClaudeToolBlock(
                     block_type="tool_result",
-                    tool_use_id=_string(_extract(block, "tool_use_id", "toolUseId"))
+                    tool_use_id=_string(message_field(block, "tool_use_id", "toolUseId"))
                     or _stable_id("tool", repr(block)),
                     tool_result=without_inline_media(
-                        _extract(block, "content", "result", "toolResult")
+                        message_field(block, "content", "result", "toolResult")
                     ),
-                    is_error=_extract(block, "is_error", "isError") is True,
+                    is_error=message_field(block, "is_error", "isError") is True,
                     parent_tool_use_id=parent_tool_use_id,
                     tool_result_metadata=result_metadata,
                 )
@@ -478,43 +478,43 @@ def message_system_blocks(message: Any) -> tuple[ClaudeSystemBlock, ...]:
 
 
 def message_session_id(message: Any) -> str | None:
-    value = _extract(message, "session_id", "sessionId")
+    value = message_field(message, "session_id", "sessionId")
     if isinstance(value, str) and value:
         return value
-    data = _extract(message, "data")
+    data = message_field(message, "data")
     if not isinstance(data, Mapping):
         return None
-    nested = _extract(data, "session_id", "sessionId")
+    nested = message_field(data, "session_id", "sessionId")
     return nested if isinstance(nested, str) and nested else None
 
 
 def message_id(message: Any) -> str | None:
-    nested = _extract(message, "message")
+    nested = message_field(message, "message")
     if isinstance(nested, Mapping):
-        value = _extract(nested, "id")
+        value = message_field(nested, "id")
         if isinstance(value, str) and value:
             return value
-    value = _extract(message, "message_id", "messageId", "id", "uuid")
+    value = message_field(message, "message_id", "messageId", "id", "uuid")
     return value if isinstance(value, str) and value else None
 
 
 def is_result_message(message: Any) -> bool:
     if message.__class__.__name__ == "ResultMessage":
         return True
-    raw_type = _extract(message, "type")
-    subtype = _extract(message, "subtype")
+    raw_type = message_field(message, "type")
+    subtype = message_field(message, "subtype")
     return raw_type == "result" or (isinstance(subtype, str) and "result" in subtype)
 
 
 def message_is_error(message: Any) -> bool:
-    return _extract(message, "is_error", "isError") is True
+    return message_field(message, "is_error", "isError") is True
 
 
 def message_error_text(message: Any) -> str | None:
-    errors = _extract(message, "errors")
+    errors = message_field(message, "errors")
     if isinstance(errors, list) and errors:
         return "; ".join(str(error) for error in errors)
-    value = _extract(message, "error", "terminal_reason", "terminalReason")
+    value = message_field(message, "error", "terminal_reason", "terminalReason")
     return value if isinstance(value, str) and value else None
 
 
@@ -525,21 +525,21 @@ def _content_text(content: Any) -> str | None:
         return None
     parts: list[str] = []
     for block in content:
-        text = _extract(block, "text")
+        text = message_field(block, "text")
         if isinstance(text, str) and text:
             parts.append(text)
     return "\n".join(parts) if parts else None
 
 
 def _message_content(message: Any) -> Any:
-    nested = _extract(message, "message")
+    nested = message_field(message, "message")
     if isinstance(nested, Mapping):
         return nested.get("content")
-    return _extract(message, "content")
+    return message_field(message, "content")
 
 
 def _block_type(block: Any) -> str | None:
-    raw_type = _extract(block, "type")
+    raw_type = message_field(block, "type")
     if isinstance(raw_type, str) and raw_type:
         return raw_type
     name = block.__class__.__name__.lower()
@@ -583,7 +583,7 @@ def _system_content(block: ClaudeSystemBlock) -> Any:
 
 
 def _system_block_text(block: Any) -> str | None:
-    value = _extract(block, "thinking", "text", "content", "message")
+    value = message_field(block, "thinking", "text", "content", "message")
     if isinstance(value, str) and value:
         return value
     if isinstance(value, list | tuple):
@@ -878,7 +878,7 @@ def is_task_event_tool_name(tool_name: str | None) -> bool:
     )
 
 
-def _extract(value: Any, *names: str) -> Any:
+def message_field(value: Any, *names: str) -> Any:
     if isinstance(value, Mapping):
         for name in names:
             if name in value:

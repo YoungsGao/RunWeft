@@ -22,6 +22,9 @@ from connector.runtime_protocol import (
 from connector.runtime_protocol.catalogs import (
     model_catalog_payload as project_model_catalog,
 )
+from connector.runtime_protocol.models import (
+    session_state_payload as session_state_payload,
+)
 
 
 def runtime_config_schema_payload(schema: RuntimeConfigSchema) -> dict[str, Any]:
@@ -264,20 +267,6 @@ def runtime_command_payload(command: RuntimeCommand) -> dict[str, Any]:
         if command.args_schema is not None
         else None,
         "metadata": dict(command.metadata),
-    }
-
-
-def session_state_payload(state: Any) -> dict[str, Any]:
-    return {
-        "sessionId": state.session_id,
-        "runtime": state.runtime,
-        **({"runtimeId": state.runtime_id} if state.runtime_id is not None else {}),
-        "externalSessionId": state.external_session_id,
-        "status": state.status,
-        "selections": dict(state.selections),
-        "statusReason": state.status_reason,
-        "error": dict(state.error) if state.error is not None else None,
-        "metadata": dict(state.metadata),
     }
 
 

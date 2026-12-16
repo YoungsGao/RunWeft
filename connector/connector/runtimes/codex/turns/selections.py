@@ -12,8 +12,8 @@ from connector.runtime_protocol import (
     RuntimePermissionCatalog,
     RuntimeSessionStateCache,
     RuntimeUnsupportedError,
-    SessionState,
 )
+from connector.runtime_protocol.models import session_state_payload
 from connector.runtimes.codex.domain.selections import (
     model_settings_from_selection,
     permission_settings_from_selection,
@@ -143,7 +143,7 @@ class CodexSelectionController:
                 "sessionId": session_id,
                 "externalSessionId": external_session_id,
                 "selections": dict(selections),
-                "state": _session_state_payload(state),
+                "state": session_state_payload(state),
             },
         )
 
@@ -187,25 +187,3 @@ class CodexSelectionController:
                     exc,
                 )
         return True
-
-
-def _session_state_payload(state: SessionState) -> dict[str, object]:
-    return {
-        "sessionId": state.session_id,
-        "runtime": state.runtime,
-        **(
-            {"runtimeId": state.runtime_id}
-            if state.runtime_id is not None
-            else {}
-        ),
-        "externalSessionId": state.external_session_id,
-        "status": state.status,
-        "selections": dict(state.selections),
-        "statusReason": state.status_reason,
-        "error": (
-            dict(state.error)
-            if state.error is not None
-            else None
-        ),
-        "metadata": dict(state.metadata),
-    }

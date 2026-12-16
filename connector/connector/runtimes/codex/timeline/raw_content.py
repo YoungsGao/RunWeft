@@ -129,7 +129,10 @@ def content_hash(value: Mapping[str, Any]) -> str:
 
 
 def system_kind(raw: Mapping[str, Any]) -> str:
-    raw_type = raw.get("type")
+    return system_kind_from_raw_type(raw.get("type"))
+
+
+def system_kind_from_raw_type(raw_type: object) -> str:
     if raw_type == "turnStart":
         return "turn_start"
     if raw_type == "turnEnd":
@@ -148,6 +151,10 @@ def function_call_content(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     arguments = raw.get("arguments")
     if arguments is None:
         arguments = raw.get("input")
+    return function_call_from_values(name, arguments)
+
+
+def function_call_from_values(name: str, arguments: Any) -> Mapping[str, Any]:
     if name in {"web_search", "web_search_preview"}:
         return {
             "kind": "web_search",
@@ -168,6 +175,10 @@ def function_call_content(raw: Mapping[str, Any]) -> Mapping[str, Any]:
 def custom_tool_call_content(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     name = first_string_from_mapping(raw, "name", "tool") or "custom_tool"
     call_input = raw.get("input")
+    return custom_tool_call_from_values(name, call_input)
+
+
+def custom_tool_call_from_values(name: str, call_input: Any) -> Mapping[str, Any]:
     if name in {"apply_patch", "file_change"}:
         return {
             "kind": "file_change",
@@ -190,7 +201,10 @@ def tool_output_content(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         output = raw.get("result")
     if output is None:
         output = raw.get("content")
-    error = raw.get("error")
+    return tool_result(output, raw.get("error"))
+
+
+def tool_result(output: Any, error: Any = None) -> Mapping[str, Any]:
     return {
         "kind": "tool_result",
         "result": output,

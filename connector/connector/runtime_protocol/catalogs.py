@@ -60,3 +60,30 @@ def model_catalog_payload(catalog: RuntimeModelCatalog) -> dict[str, Any]:
             for model in catalog.models
         ],
     }
+
+
+def first_string(item: dict[str, Any], *keys: str) -> str | None:
+    for key in keys:
+        value = item.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def first_list(item: dict[str, Any], *keys: str) -> list[Any]:
+    for key in keys:
+        value = item.get(key)
+        if isinstance(value, list):
+            return value
+    return []
+
+
+def reasoning_label(reasoning_id: str) -> str:
+    return {
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "xhigh": "Extra high",
+        "max": "Max",
+        "ultra": "Ultra",
+    }.get(reasoning_id, reasoning_id)

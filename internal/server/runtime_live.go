@@ -731,7 +731,6 @@ func (s *Server) sessionCatalog(method, field string) gin.HandlerFunc {
 			if !s.requireCapability(c, row, peer, "session.commands") {
 				return
 			}
-			params = sessionParams(row)
 			params["limit"] = limit
 			if query, present := c.GetQuery("query"); present && len(query) <= 4096 {
 				params["query"] = query

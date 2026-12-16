@@ -9,6 +9,7 @@ from connector.runtime_protocol import RuntimeTimelineItem
 from connector.runtimes.claude.domain.session import ClaudeSession
 from connector.runtimes.claude.timeline.messages import (
     ClaudeMessageProjector,
+    message_field,
     stable_message_item_id,
 )
 
@@ -120,7 +121,7 @@ class ClaudeStreamAccumulator:
 def _stream_event(message: Any) -> Mapping[str, Any] | None:
     if not is_stream_event(message):
         return None
-    event = _extract(message, "event")
+    event = message_field(message, "event")
     return event if isinstance(event, Mapping) else None
 
 
@@ -137,19 +138,6 @@ def _text_from_stream_block(value: Any) -> str | None:
     if block_type == "input_json_delta":
         return None
     return _string(value.get("text"))
-
-
-def _extract(value: Any, *names: str) -> Any:
-    if isinstance(value, Mapping):
-        for name in names:
-            if name in value:
-                return value[name]
-        return None
-    for name in names:
-        candidate = getattr(value, name, None)
-        if candidate is not None:
-            return candidate
-    return None
 
 
 def _string(value: Any) -> str | None:

@@ -95,6 +95,21 @@ func (s *Server) createRuntime(c *gin.Context) {
 	c.JSON(201, s.runtimeView(row, t))
 }
 
+// Keep the connector lock from loading the runtime through the final RPC and response.
+// An edit returning false has already sent the error response.
+func (s *Server) updateRuntime(c *gin.Context, edit func(device, *runtimeInstance, runtimeTypeRecord) bool) {
+	d, ok := s.getOwned(c)
+	if !ok {
+		return
+	}
+	unlock := keyLock(&s.runtimeLocks, d.ID)
+	defer unlock()
+	row, t, ok := s.loadRuntime(c, d)
+	if ok && edit(d, &row, t) {
+		c.JSON(200, s.runtimeView(row, t))
+	}
+}
+
 func (s *Server) renameRuntime(c *gin.Context) {
 	var input struct {
 		Name string `json:"name"`
@@ -107,22 +122,14 @@ func (s *Server) renameRuntime(c *gin.Context) {
 		fail(c, 422, "invalid runtime name")
 		return
 	}
-	d, ok := s.getOwned(c)
-	if !ok {
-		return
-	}
-	unlock := keyLock(&s.runtimeLocks, d.ID)
-	defer unlock()
-	row, t, ok := s.loadRuntime(c, d)
-	if !ok {
-		return
-	}
-	db := s.db.WithContext(c.Request.Context())
-	if !s.resourceResult(c, db.Model(&row).UpdateColumns(map[string]any{"name": name, "updated_at": clock()}).Error, "runtime") {
-		return
-	}
-	s.streams.signal("dashboard:" + d.UserID)
-	c.JSON(200, s.runtimeView(row, t))
+	s.updateRuntime(c, func(d device, row *runtimeInstance, _ runtimeTypeRecord) bool {
+		db := s.db.WithContext(c.Request.Context())
+		if !s.resourceResult(c, db.Model(row).UpdateColumns(map[string]any{"name": name, "updated_at": clock()}).Error, "runtime") {
+			return false
+		}
+		s.streams.signal("dashboard:" + d.UserID)
+		return true
+	})
 }
 
 func (s *Server) putRuntimeConfig(c *gin.Context) {
@@ -138,59 +145,46 @@ func (s *Server) putRuntimeConfig(c *gin.Context) {
 		fail(c, 422, "an object config is required")
 		return
 	}
-	d, ok := s.getOwned(c)
-	if !ok {
-		return
-	}
-	unlock := keyLock(&s.runtimeLocks, d.ID)
-	defer unlock()
-	row, t, ok := s.loadRuntime(c, d)
-	if !ok {
-		return
-	}
-	prior, err := s.runtimeConfig(row)
-	if !s.resourceResult(c, err, "runtime") {
-		return
-	}
-	descriptor, _ := decodeObject(t.Descriptor)
-	schema := objectValue(objectValue(descriptor["configSchema"])["schema"])
-	if schema == nil {
-		fail(c, 409, "runtime config schema is unavailable")
-		return
-	}
-	if err := mergeRuntimeSecrets(config, prior, schema); err != nil {
-		fail(c, 422, gin.H{"code": "secret_required", "message": err.Error()})
-		return
-	}
-	if row.ConfigRevision >= maxSequence {
-		fail(c, 409, "runtime configuration revision limit reached")
-		return
-	}
-	next := row
-	next.ConfigRevision++
-	peer := s.hub.OnlinePeer(d.ID)
-	if !s.validateRuntimeConfig(c, next, peer, config) {
-		return
-	}
-	sealed, err := s.sealRuntimeConfig(row, config)
-	if !s.resourceResult(c, err, "runtime") {
-		return
-	}
-	update := map[string]any{"sealed_config": sealed, "config_revision": next.ConfigRevision,
-		"status": "stopped", "status_error": nil, "phase": nil, "updated_at": clock()}
-	if row.Active {
-		update["status"] = "starting"
-	}
-	db := s.db.WithContext(c.Request.Context())
-	if err := s.editRuntimeConfig(db, &row, update); err != nil {
-		s.operationError(c, err, "runtime")
-		return
-	}
-	s.streams.signal("dashboard:" + d.UserID)
-	if row.Active && !s.finishRuntimeRequest(c, d, &row, peer, config, true) {
-		return
-	}
-	c.JSON(200, s.runtimeView(row, t))
+	s.updateRuntime(c, func(d device, row *runtimeInstance, t runtimeTypeRecord) bool {
+		prior, err := s.runtimeConfig(*row)
+		if !s.resourceResult(c, err, "runtime") {
+			return false
+		}
+		descriptor, _ := decodeObject(t.Descriptor)
+		schema := objectValue(objectValue(descriptor["configSchema"])["schema"])
+		if schema == nil {
+			fail(c, 409, "runtime config schema is unavailable")
+			return false
+		}
+		if err := mergeRuntimeSecrets(config, prior, schema); err != nil {
+			fail(c, 422, gin.H{"code": "secret_required", "message": err.Error()})
+			return false
+		}
+		if row.ConfigRevision >= maxSequence {
+			fail(c, 409, "runtime configuration revision limit reached")
+			return false
+		}
+		next := *row
+		next.ConfigRevision++
+		peer := s.hub.OnlinePeer(d.ID)
+		if !s.validateRuntimeConfig(c, next, peer, config) {
+			return false
+		}
+		sealed, err := s.sealRuntimeConfig(*row, config)
+		if !s.resourceResult(c, err, "runtime") {
+			return false
+		}
+		update := map[string]any{"sealed_config": sealed, "config_revision": next.ConfigRevision,
+			"status": "stopped", "status_error": nil, "phase": nil, "updated_at": clock()}
+		if row.Active {
+			update["status"] = "starting"
+		}
+		if !s.editRuntimeConfig(c, row, update) {
+			return false
+		}
+		s.streams.signal("dashboard:" + d.UserID)
+		return !row.Active || s.finishRuntimeRequest(c, d, row, peer, config, true)
+	})
 }
 
 func (s *Server) setRuntimeActive(c *gin.Context) {
@@ -204,83 +198,57 @@ func (s *Server) setRuntimeActive(c *gin.Context) {
 		missing(c, "body", "active")
 		return
 	}
-	d, ok := s.getOwned(c)
-	if !ok {
-		return
-	}
-	unlock := keyLock(&s.runtimeLocks, d.ID)
-	defer unlock()
-	row, t, ok := s.loadRuntime(c, d)
-	if !ok {
-		return
-	}
-	var config map[string]any
-	peer := s.hub.OnlinePeer(d.ID)
-	if *input.Active {
-		if len(row.SealedConfig) == 0 {
-			fail(c, 409, "runtime must be configured before activation")
-			return
+	s.updateRuntime(c, func(d device, row *runtimeInstance, _ runtimeTypeRecord) bool {
+		var config map[string]any
+		peer := s.hub.OnlinePeer(d.ID)
+		if *input.Active {
+			if len(row.SealedConfig) == 0 {
+				fail(c, 409, "runtime must be configured before activation")
+				return false
+			}
+			if peer == nil {
+				rpcFailure(c, devicechannel.ErrOffline, "start")
+				return false
+			}
+			var err error
+			config, err = s.runtimeConfig(*row)
+			if !s.resourceResult(c, err, "runtime") {
+				return false
+			}
+			if row.Active && (row.Status == "running" || row.Status == "starting") {
+				return true
+			}
+		} else if !row.Active && row.Status == "stopped" {
+			return true
 		}
-		if peer == nil {
-			rpcFailure(c, devicechannel.ErrOffline, "start")
-			return
+		if !s.editRuntimeConfig(c, row, map[string]any{"active": *input.Active}) {
+			return false
 		}
-		var err error
-		config, err = s.runtimeConfig(row)
-		if !s.resourceResult(c, err, "runtime") {
-			return
-		}
-		if row.Active && (row.Status == "running" || row.Status == "starting") {
-			c.JSON(200, s.runtimeView(row, t))
-			return
-		}
-	} else if !row.Active && row.Status == "stopped" {
-		c.JSON(200, s.runtimeView(row, t))
-		return
-	}
-	db := s.db.WithContext(c.Request.Context())
-	if err := s.editRuntimeConfig(db, &row, map[string]any{"active": *input.Active}); err != nil {
-		s.operationError(c, err, "runtime")
-		return
-	}
-	if !s.finishRuntimeRequest(c, d, &row, peer, config, *input.Active) {
-		return
-	}
-	c.JSON(200, s.runtimeView(row, t))
+		return s.finishRuntimeRequest(c, d, row, peer, config, *input.Active)
+	})
 }
 
 func (s *Server) removeRuntimeConfig(c *gin.Context) {
-	d, ok := s.getOwned(c)
-	if !ok {
-		return
-	}
-	unlock := keyLock(&s.runtimeLocks, d.ID)
-	defer unlock()
-	row, t, ok := s.loadRuntime(c, d)
-	if !ok {
-		return
-	}
-	db := s.db.WithContext(c.Request.Context())
-	if row.Active || row.Status != "stopped" {
-		if err := s.editRuntimeConfig(db, &row, map[string]any{"active": false}); err != nil {
-			s.operationError(c, err, "runtime")
-			return
+	s.updateRuntime(c, func(d device, row *runtimeInstance, _ runtimeTypeRecord) bool {
+		if row.Active || row.Status != "stopped" {
+			if !s.editRuntimeConfig(c, row, map[string]any{"active": false}) {
+				return false
+			}
+			if !s.finishRuntimeRequest(c, d, row, s.hub.OnlinePeer(d.ID), nil, false) {
+				return false
+			}
 		}
-		if !s.finishRuntimeRequest(c, d, &row, s.hub.OnlinePeer(d.ID), nil, false) {
-			return
+		if !s.editRuntimeConfig(c, row, map[string]any{"sealed_config": nil, "status": "stopped", "config_revision": row.ConfigRevision + 1,
+			"status_error": nil, "phase": nil, "updated_at": clock()}) {
+			return false
 		}
-	}
-	if err := s.editRuntimeConfig(db, &row, map[string]any{"sealed_config": nil, "status": "stopped", "config_revision": row.ConfigRevision + 1,
-		"status_error": nil, "phase": nil, "updated_at": clock()}); err != nil {
-		s.operationError(c, err, "runtime")
-		return
-	}
-	s.streams.signal("dashboard:" + d.UserID)
-	c.JSON(200, s.runtimeView(row, t))
+		s.streams.signal("dashboard:" + d.UserID)
+		return true
+	})
 }
 
-func (s *Server) editRuntimeConfig(db *gorm.DB, row *runtimeInstance, updates map[string]any) error {
-	return db.Transaction(func(tx *gorm.DB) error {
+func (s *Server) editRuntimeConfig(c *gin.Context, row *runtimeInstance, updates map[string]any) bool {
+	err := s.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		var current runtimeInstance
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&current, "connector_id = ? AND runtime_id = ?", row.ConnectorID, row.RuntimeID).Error; err != nil {
 			return err
@@ -293,6 +261,10 @@ func (s *Server) editRuntimeConfig(db *gorm.DB, row *runtimeInstance, updates ma
 		}
 		return tx.Model(row).UpdateColumns(updates).Error
 	})
+	if err != nil {
+		s.operationError(c, err, "runtime")
+	}
+	return err == nil
 }
 
 func validRuntimeStatus(status string) bool {

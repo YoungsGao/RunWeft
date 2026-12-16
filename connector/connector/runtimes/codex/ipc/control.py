@@ -22,9 +22,9 @@ from connector.runtime_protocol import (
     RuntimeInvalidRequestError,
     RuntimeOperationResult,
     RuntimeSessionStateCache,
-    SessionState,
 )
 from connector.runtime_protocol.host import RuntimeHostClient
+from connector.runtime_protocol.models import session_state_payload
 from connector.runtimes.codex.domain.approvals import (
     CODEX_COMMAND_APPROVAL_REQUEST,
     CODEX_FILE_CHANGE_APPROVAL_REQUEST,
@@ -524,7 +524,7 @@ class CodexIpcTurnController:
                 "applied": applied,
                 "transport": "ipc",
                 **(
-                    {"state": _session_state_payload(updated_state)}
+                    {"state": session_state_payload(updated_state)}
                     if applied and updated_state is not None
                     else {}
                 ),
@@ -914,20 +914,6 @@ def _turn_from_result(result: Any) -> Mapping[str, Any] | None:
         return inner["turn"]
     if isinstance(result.get("turn"), Mapping):
         return result["turn"]
-
-
-def _session_state_payload(state: SessionState) -> dict[str, Any]:
-    return {
-        "sessionId": state.session_id,
-        "runtime": state.runtime,
-        **({"runtimeId": state.runtime_id} if state.runtime_id is not None else {}),
-        "externalSessionId": state.external_session_id,
-        "status": state.status,
-        "selections": dict(state.selections),
-        "statusReason": state.status_reason,
-        "error": dict(state.error) if state.error is not None else None,
-        "metadata": dict(state.metadata),
-    }
 
 
 def _writable_roots(policy: Any) -> list[str] | None:

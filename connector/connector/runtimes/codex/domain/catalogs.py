@@ -9,6 +9,11 @@ from connector.runtime_protocol import (
     RuntimePermissionItem,
     RuntimeReasoningItem,
 )
+from connector.runtime_protocol.catalogs import (
+    first_list,
+    first_string,
+    reasoning_label,
+)
 from connector.server.protocol import protocol_selection_id
 
 
@@ -92,12 +97,12 @@ def codex_permission_catalog_items() -> list[dict[str, Any]]:
 
 
 def _model_item(item: dict[str, Any]) -> RuntimeModelItem | None:
-    model_id = _first_string(item, "id", "model", "modelId", "model_id", "name")
+    model_id = first_string(item, "id", "model", "modelId", "model_id", "name")
     if model_id is None:
         return None
     reasoning_items = _reasoning_items(
         model_id,
-        _first_list(
+        first_list(
             item,
             "reasoningItems",
             "reasoning_items",
@@ -110,7 +115,7 @@ def _model_item(item: dict[str, Any]) -> RuntimeModelItem | None:
     )
     return RuntimeModelItem(
         id=model_id,
-        title=_first_string(item, "displayName", "display_name", "label", "name")
+        title=first_string(item, "displayName", "display_name", "label", "name")
         or model_id,
         selection_id=None
         if reasoning_items
@@ -129,7 +134,7 @@ def _reasoning_items(
     result: list[RuntimeReasoningItem] = []
     for raw in raw_items:
         item = raw if isinstance(raw, dict) else {"id": raw}
-        reasoning_id = _first_string(
+        reasoning_id = first_string(
             item,
             "id",
             "reasoningEffort",
@@ -144,10 +149,10 @@ def _reasoning_items(
         result.append(
             RuntimeReasoningItem(
                 id=reasoning_id,
-                title=_first_string(
+                title=first_string(
                     item, "displayName", "display_name", "label", "name"
                 )
-                or _reasoning_label(reasoning_id),
+                or reasoning_label(reasoning_id),
                 selection_id=protocol_selection_id(
                     "codex",
                     "model",
@@ -160,8 +165,8 @@ def _reasoning_items(
 
 
 def _permission_item(item: dict[str, Any]) -> RuntimePermissionItem | None:
-    permission_id = _first_string(item, "id")
-    title = _first_string(item, "label", "displayName", "display_name", "name")
+    permission_id = first_string(item, "id")
+    title = first_string(item, "label", "displayName", "display_name", "name")
     if permission_id is None or title is None:
         return None
     identity = (
@@ -180,33 +185,6 @@ def _permission_item(item: dict[str, Any]) -> RuntimePermissionItem | None:
         id=permission_id,
         title=title,
         selection_id=protocol_selection_id("codex", "permission", identity),
-        description=_first_string(item, "description"),
+        description=first_string(item, "description"),
         metadata=metadata,
     )
-
-
-def _first_string(item: dict[str, Any], *keys: str) -> str | None:
-    for key in keys:
-        value = item.get(key)
-        if isinstance(value, str) and value:
-            return value
-    return None
-
-
-def _first_list(item: dict[str, Any], *keys: str) -> list[Any]:
-    for key in keys:
-        value = item.get(key)
-        if isinstance(value, list):
-            return value
-    return []
-
-
-def _reasoning_label(reasoning_id: str) -> str:
-    return {
-        "low": "Low",
-        "medium": "Medium",
-        "high": "High",
-        "xhigh": "Extra high",
-        "max": "Max",
-        "ultra": "Ultra",
-    }.get(reasoning_id, reasoning_id)

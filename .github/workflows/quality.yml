@@ -150,7 +150,9 @@ jobs:
           tests/test_*properties.py tests/test_runweft.py
           tests/test_team_agents.py tests/test_acp_projection.py
           tests/test_codex_incremental_reads.py tests/test_runtime_sync_pacing.py
-          tests/test_runtime_storage.py tests/test_connector_architecture.py
+          tests/test_codex_ipc_selections.py tests/test_codex_ipc_control.py
+          tests/test_codex_compaction.py tests/test_claude_model_catalog.py
+          tests/test_runtime_storage.py tests/test_runtime_shared.py tests/test_connector_architecture.py
           tests/test_dsh_contracts.py tests/test_runtime_control_v2.py
           tests/test_protocol_contract_compatibility.py tests/test_model_connection.py
 
