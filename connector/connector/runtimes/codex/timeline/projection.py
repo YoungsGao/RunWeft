@@ -50,8 +50,11 @@ from connector.runtimes.codex.timeline.items import (
     timeline_role_from_string,
 )
 from connector.runtimes.codex.timeline.raw_content import (
-    query_from_arguments,
+    custom_tool_call_from_values,
+    function_call_from_values,
+    system_kind_from_raw_type,
     text_from_value,
+    tool_result,
 )
 from connector.runtimes.codex.timeline.raw_item import (
     timeline_item_revision,
@@ -333,21 +336,7 @@ class CodexTimelineProjection:
                         for question in call.request.form.questions
                     ],
                 }
-        if name in {"web_search", "web_search_preview"}:
-            return {
-                "kind": "web_search",
-                "function": name,
-                "query": query_from_arguments(arguments),
-                "arguments": arguments,
-            }
-        return {
-            "kind": "mcp",
-            "server": "function",
-            "tool": name,
-            "arguments": arguments,
-            "result": None,
-            "error": None,
-        }
+        return function_call_from_values(name, arguments)
 
     def mcp_tool_call_content(self) -> Mapping[str, Any]:
         return {
@@ -396,29 +385,10 @@ class CodexTimelineProjection:
         }
 
     def custom_tool_call_content(self) -> Mapping[str, Any]:
-        name = self.name or "custom_tool"
-        if name in {"apply_patch", "file_change"}:
-            return {
-                "kind": "file_change",
-                "tool": name,
-                "changes": self.input_value,
-            }
-        return {
-            "kind": "mcp",
-            "server": "custom",
-            "tool": name,
-            "arguments": self.input_value,
-            "result": None,
-            "error": None,
-        }
+        return custom_tool_call_from_values(self.name or "custom_tool", self.input_value)
 
     def tool_output_content(self) -> Mapping[str, Any]:
-        return {
-            "kind": "tool_result",
-            "result": self.output,
-            "output": self.output if isinstance(self.output, str) else None,
-            "error": None,
-        }
+        return tool_result(self.output)
 
     def file_change_content(self) -> Mapping[str, Any]:
         return {
@@ -805,20 +775,6 @@ def timeline_item_from_projection(
         fallback_index=fallback_index,
         event=event,
     )
-
-
-def system_kind_from_raw_type(raw_type: str) -> str:
-    if raw_type == "turnStart":
-        return "turn_start"
-    if raw_type == "turnEnd":
-        return "turn_end"
-    if raw_type == "error":
-        return "error"
-    if raw_type == "runtimeMessage":
-        return "runtime"
-    if raw_type == "contextCompaction":
-        return "compact"
-    return "system"
 
 
 def compact_state_from_status(status: str | None) -> str:

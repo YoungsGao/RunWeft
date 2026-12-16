@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from enum import Enum
 
@@ -65,7 +64,11 @@ from connector.runtimes.codex.timeline.identity import (
     turn_item_lane,
     uses_turn_position_identity,
 )
-from connector.runtimes.codex.timeline.projection import CodexTimelineProjection
+from connector.runtimes.codex.timeline.projection import (
+    ATTACHMENT_NOTE_PATTERN,
+    CodexTimelineProjection,
+    strip_attachment_note_suffix,
+)
 from connector.runtimes.codex.timeline.web_search import web_search_values
 
 
@@ -511,7 +514,7 @@ def user_input_text(items: Sequence[UserInput]) -> str | None:
     parts: list[str] = []
     for item in items:
         root = item.root
-        if isinstance(root, TextUserInput):
+        if isinstance(root, TextUserInput) and not is_attachment_note_text(root.text):
             text = strip_attachment_note_suffix(root.text)
             if text:
                 parts.append(text)
@@ -523,23 +526,6 @@ def is_attachment_note_text(text: str) -> bool:
     return bool(lines) and all(
         line.startswith(("Attached file: ", "[Attached file: ")) for line in lines
     )
-
-
-def strip_attachment_note_suffix(text: str) -> str | None:
-    if is_attachment_note_text(text):
-        return None
-    cut = len(text)
-    for marker in (
-        "\n\nAttached file: ",
-        "\n\n[Attached file: ",
-        "Attached file: ",
-        "[Attached file: ",
-    ):
-        index = text.find(marker)
-        if index >= 0 and index < cut:
-            cut = index
-    stripped = text[:cut].strip()
-    return stripped if stripped else None
 
 
 def user_input_attachments(
@@ -572,13 +558,6 @@ def user_input_attachments(
                 media_type="image/*",
             )
     return tuple(attachments)
-
-
-ATTACHMENT_NOTE_PATTERN = re.compile(
-    r"\[Attached file: (?P<name>.+?) "
-    r"\((?P<media_type>.*?)(?:, (?P<size>\d+) bytes)?\) "
-    r"at (?P<path>.*?)\]"
-)
 
 
 def add_attachment_notes_from_text(

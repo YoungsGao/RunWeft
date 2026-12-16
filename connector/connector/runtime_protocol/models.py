@@ -221,6 +221,20 @@ class SessionState:
     runtime_id: str | None = None
 
 
+def session_state_payload(state: SessionState) -> dict[str, Any]:
+    return {
+        "sessionId": state.session_id,
+        "runtime": state.runtime,
+        **({"runtimeId": state.runtime_id} if state.runtime_id is not None else {}),
+        "externalSessionId": state.external_session_id,
+        "status": state.status,
+        "selections": dict(state.selections),
+        "statusReason": state.status_reason,
+        "error": dict(state.error) if state.error is not None else None,
+        "metadata": dict(state.metadata),
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class RuntimeCommand:
     id: str

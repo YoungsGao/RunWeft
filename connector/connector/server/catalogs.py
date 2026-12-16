@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from connector.runtime_protocol.catalogs import (
+    first_list,
+    first_string,
+    reasoning_label,
+)
 from connector.server.protocol import (
     ProtocolModelCatalog,
     ProtocolModelItem,
@@ -29,11 +34,11 @@ def model_catalog_from_runtime_items(
 ) -> ProtocolModelCatalog:
     models: list[ProtocolModelItem] = []
     for item in items:
-        model_id = _first_string(item, "id", "model", "modelId", "model_id", "name")
+        model_id = first_string(item, "id", "model", "modelId", "model_id", "name")
         if not model_id:
             continue
-        label = _first_string(item, "displayName", "display_name", "label", "name") or model_id
-        raw_reasoning = _first_list(
+        label = first_string(item, "displayName", "display_name", "label", "name") or model_id
+        raw_reasoning = first_list(
             item,
             "reasoningItems",
             "reasoning_items",
@@ -43,7 +48,7 @@ def model_catalog_from_runtime_items(
             "supported_reasoning_efforts",
             "efforts",
         )
-        default_reasoning = _first_string(item, "defaultReasoningEffort", "default_reasoning_effort")
+        default_reasoning = first_string(item, "defaultReasoningEffort", "default_reasoning_effort")
         reasoning_items = _reasoning_items(
             runtime,
             model_id,
@@ -54,7 +59,7 @@ def model_catalog_from_runtime_items(
             ProtocolModelItem(
                 id=model_id,
                 displayName=label,
-                description=_first_string(item, "description"),
+                description=first_string(item, "description"),
                 default=_bool_value(
                     item.get("default") if "default" in item else item.get("isDefault"),
                     fallback=False,
@@ -73,7 +78,7 @@ def model_catalog_from_runtime_items(
     return ProtocolModelCatalog(
         runtime=runtime,
         revision=revision,
-        models=_normalize_model_defaults(models),
+        models=_normalize_defaults(models),
     )
 
 
@@ -112,7 +117,7 @@ def permission_catalog_from_items(
     return ProtocolPermissionCatalog(
         runtime=runtime,
         revision=revision,
-        permissions=_normalize_permission_defaults(permissions),
+        permissions=_normalize_defaults(permissions),
     )
 
 
@@ -126,7 +131,7 @@ def _reasoning_items(
     result: list[ProtocolReasoningItem] = []
     for raw in raw_items:
         item = raw if isinstance(raw, dict) else {"id": raw}
-        reasoning_id = _first_string(
+        reasoning_id = first_string(
             item,
             "id",
             "reasoningEffort",
@@ -138,13 +143,13 @@ def _reasoning_items(
         )
         if not reasoning_id:
             continue
-        label = _first_string(item, "displayName", "display_name", "label", "name") or _reasoning_label(reasoning_id)
+        label = first_string(item, "displayName", "display_name", "label", "name") or reasoning_label(reasoning_id)
         result.append(
             ProtocolReasoningItem(
                 id=reasoning_id,
                 displayName=label,
                 fullModelId=model_id,
-                description=_first_string(item, "description"),
+                description=first_string(item, "description"),
                 default=_bool_value(
                     item.get("default") if "default" in item else item.get("isDefault"),
                     fallback=reasoning_id == default_reasoning_id,
@@ -157,55 +162,14 @@ def _reasoning_items(
                 metadata={"source": "runtime", "raw": item},
             )
         )
-    return _normalize_reasoning_defaults(result)
+    return _normalize_defaults(result)
 
 
-def _normalize_model_defaults(
-    items: list[ProtocolModelItem],
-) -> list[ProtocolModelItem]:
+def _normalize_defaults[T: (ProtocolModelItem, ProtocolReasoningItem, ProtocolPermissionItem)](
+    items: list[T],
+) -> list[T]:
     selected = next((index for index, item in enumerate(items) if item.default), 0)
     return [item.model_copy(update={"default": index == selected}) for index, item in enumerate(items)]
-
-
-def _normalize_reasoning_defaults(
-    items: list[ProtocolReasoningItem],
-) -> list[ProtocolReasoningItem]:
-    selected = next((index for index, item in enumerate(items) if item.default), 0)
-    return [item.model_copy(update={"default": index == selected}) for index, item in enumerate(items)]
-
-
-def _normalize_permission_defaults(
-    items: list[ProtocolPermissionItem],
-) -> list[ProtocolPermissionItem]:
-    selected = next((index for index, item in enumerate(items) if item.default), 0)
-    return [item.model_copy(update={"default": index == selected}) for index, item in enumerate(items)]
-
-
-def _reasoning_label(reasoning_id: str) -> str:
-    return {
-        "low": "Low",
-        "medium": "Medium",
-        "high": "High",
-        "xhigh": "Extra high",
-        "max": "Max",
-        "ultra": "Ultra",
-    }.get(reasoning_id, reasoning_id)
-
-
-def _first_string(item: dict[str, Any], *keys: str) -> str | None:
-    for key in keys:
-        value = item.get(key)
-        if isinstance(value, str) and value:
-            return value
-    return None
-
-
-def _first_list(item: dict[str, Any], *keys: str) -> list[Any]:
-    for key in keys:
-        value = item.get(key)
-        if isinstance(value, list):
-            return value
-    return []
 
 
 def _bool_value(value: Any, *, fallback: bool) -> bool:

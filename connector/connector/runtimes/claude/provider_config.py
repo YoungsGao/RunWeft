@@ -1,22 +1,14 @@
 from __future__ import annotations
 
-import os
 from typing import Any
 
-from connector.runtime_protocol import RuntimeInvalidRequestError
+from connector.runtimes import environment
 from connector.runtimes.custom_models import custom_models_schema
 from connector.runtimes.model_gateway import model_gateway_schema
 from connector.runtimes.runtime_model import runtime_model_schema
 
-PROTECTED_ENV_PREFIXES = ("AGENT_CONNECTOR_", "AGENT_SERVER_")
-PROTECTED_ENV_NAMES = {
-    "AGENT_CONNECTOR_ID",
-    "AGENT_CONNECTOR_TOKEN",
-    "AGENT_CONNECTOR_CONFIG",
-    "AGENT_CONNECTOR_DATA_DIR",
-    "AGENT_CONNECTOR_STATE_FILE",
-    "AGENT_SERVER_URL",
-}
+PROTECTED_ENV_PREFIXES = environment.PROTECTED_ENV_PREFIXES
+PROTECTED_ENV_NAMES = environment.PROTECTED_ENV_NAMES.copy()
 
 
 def claude_config_schema() -> dict[str, Any]:
@@ -42,16 +34,7 @@ def claude_config_schema() -> dict[str, Any]:
                 },
                 "minLength": 1,
             },
-            "environment": {
-                "type": "object",
-                "title": "Environment variables",
-                "description": "Environment overrides for the Claude runtime.",
-                "propertyNames": {"pattern": "^[^=\\u0000]+$"},
-                "additionalProperties": {
-                    "anyOf": [{"type": "string"}, {"type": "null"}],
-                },
-                "default": {},
-            },
+            "environment": environment.environment_schema("Claude"),
             "modelGateway": model_gateway_schema(),
             "customModels": custom_models_schema(),
             "model": runtime_model_schema(),
@@ -91,29 +74,4 @@ def claude_capabilities() -> dict[str, bool]:
 
 
 def merge_environment(raw: Any) -> dict[str, str]:
-    if raw is None:
-        overrides: dict[str, Any] = {}
-    elif isinstance(raw, dict):
-        overrides = raw
-    else:
-        raise RuntimeInvalidRequestError("environment must be an object")
-
-    environment = dict(os.environ)
-    for key, value in overrides.items():
-        if not isinstance(key, str) or not key or "=" in key or "\x00" in key:
-            raise RuntimeInvalidRequestError(
-                "environment contains an invalid variable name"
-            )
-        if key in PROTECTED_ENV_NAMES or key.startswith(PROTECTED_ENV_PREFIXES):
-            raise RuntimeInvalidRequestError(
-                f"environment variable {key!r} is managed by the connector"
-            )
-        if value is None:
-            environment.pop(key, None)
-            continue
-        if not isinstance(value, str) or "\x00" in value:
-            raise RuntimeInvalidRequestError(
-                f"environment variable {key!r} must be a string or null"
-            )
-        environment[key] = value
-    return environment
+    return environment.merge_environment(raw, protected=PROTECTED_ENV_NAMES)
